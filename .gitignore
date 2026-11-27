@@ -1,0 +1,11 @@
+# Local secrets
+.env
+
+# Airflow runtime files
+logs/
+config/airflow.cfg
+__pycache__/
+*.pyc
+
+# Windows download markers
+*:Zone.Identifier
