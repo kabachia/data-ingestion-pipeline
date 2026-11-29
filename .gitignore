@@ -1,11 +1,18 @@
 # Local secrets
 .env
 
-# Airflow runtime files
-logs/
-config/airflow.cfg
+# Python
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# Airflow runtime files
+airflow/logs/
+airflow/config/airflow.cfg
 
 # Windows download markers
 *:Zone.Identifier

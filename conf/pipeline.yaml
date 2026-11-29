@@ -1,0 +1,29 @@
+# What the pipeline processes. File names are relative to DATA_DIR (an env var).
+# Secrets and machine-specific values do not belong here; see .env.example.
+
+# "Today" for the exercise (README_data.md). Used for future-date and freshness checks.
+as_of_date: 2026-11-20
+
+# Source extracts. `key` is the column(s) that should identify one row in the source.
+sources:
+  leads:
+    file: leads.csv
+    key: [lead_id]
+  applications:
+    file: applications.csv
+    key: [application_id]
+  payments:
+    file: payments.csv
+    key: [transaction_id]
+  campaigns:
+    file: campaigns.csv
+    key: [campaign, month]
+
+# Small reference tables.
+reference:
+  program_fees:
+    file: program_fees.csv
+    key: [program, effective_from]
+  intakes:
+    file: intakes.csv
+    key: [intake]

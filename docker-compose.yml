@@ -29,10 +29,10 @@ x-airflow-common:
     # Quick-check only; build a custom image for anything lasting
     _PIP_ADDITIONAL_REQUIREMENTS: ${_PIP_ADDITIONAL_REQUIREMENTS:-}
   volumes:
-    - ./dags:/opt/airflow/dags
-    - ./logs:/opt/airflow/logs
-    - ./config:/opt/airflow/config
-    - ./plugins:/opt/airflow/plugins
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+    - ./airflow/config:/opt/airflow/config
+    - ./airflow/plugins:/opt/airflow/plugins
     - ./candidate_data:/opt/airflow/data/candidate_data:ro
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
