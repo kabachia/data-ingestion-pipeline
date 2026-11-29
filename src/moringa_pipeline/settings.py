@@ -89,6 +89,9 @@ class PipelineConfig(BaseModel):
     as_of_date: date
     sources: dict[str, SourceConfig]
     reference: dict[str, SourceConfig]
+    # Relative paths are resolved against the folder holding pipeline.yaml.
+    mappings_file: Path = Path("mappings.yaml")
+    fx_rates_file: Path = Path("fx_rates.csv")
 
     @field_validator("sources", "reference")
     @classmethod
@@ -110,4 +113,11 @@ def get_settings() -> Settings:
 def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
     path = path or get_settings().pipeline_config
     with open(path, encoding="utf-8") as fh:
-        return PipelineConfig.model_validate(yaml.safe_load(fh))
+        config = PipelineConfig.model_validate(yaml.safe_load(fh))
+    base = Path(path).parent
+    return config.model_copy(
+        update={
+            "mappings_file": base / config.mappings_file,
+            "fx_rates_file": base / config.fx_rates_file,
+        }
+    )

@@ -4,16 +4,19 @@ Moringa admissions funnel and revenue pipeline: messy source CSVs → raw and st
 layers → a star-schema warehouse in Postgres → a Dash dashboard served from Flask,
 orchestrated by Airflow.
 
-> Work in progress. Sections for architecture, data cleaning rules, orchestration,
-> release and rollback, and known limitations are added as each part is built.
+> Work in progress. Sections for architecture, orchestration, release and rollback, and
+> known limitations are added as each part is built.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, CLI |
+| `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, transform, CLI |
+| `src/moringa_pipeline/transform/` | Cleaning rules: value normalisers, mappings, FX, one function per source |
 | `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
 | `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
+| `conf/mappings.yaml` | Program, channel and campaign aliases used by the cleaning rules |
+| `conf/fx_rates.csv` | Exchange rates to KES |
 | `candidate_data/` | Source extracts and reference tables provided for the assessment |
 | `tests/` | pytest suite |
 | `airflow/` | Airflow DAGs, plugins and config mounted into the Airflow containers |
@@ -37,6 +40,8 @@ uv run moringa-pipeline migrate       # creates or upgrades the warehouse schema
 ```bash
 uv run moringa-pipeline extract                   # land new source files in the raw schema
 uv run moringa-pipeline extract --source leads    # just one source
+uv run moringa-pipeline transform                 # clean new batches into staging
+uv run moringa-pipeline transform --full-refresh  # re-clean every batch, e.g. after a rule change
 ```
 
 `extract` loads each file matching a source's pattern in `conf/pipeline.yaml` into
@@ -48,8 +53,101 @@ uv run moringa-pipeline extract --source leads    # just one source
   wrong number of fields, fails the run and lands nothing.
 - Each run is recorded in `ops.pipeline_runs`, with rows read and rows landed per source in
   `ops.step_metrics`. The two counts are checked against each other.
+
+`transform` runs the cleaning rules below over each landed batch not yet transformed.
+- Clean rows go to `staging.<source>`. Rows that fail a rule go to `ops.rejects` with a reason
+  code, a detail and the raw record.
+- Every batch reconciles: rows in raw = rows in staging + rows rejected, or the run fails.
+- Each batch is written in one transaction, so a failed run leaves it pending for the retry.
+
 - Without `--run-id` a command is one whole run. With `--run-id <id>` it joins a run opened by
   the orchestrator, and leaves it open so a retried task can reuse it.
+
+## Data cleaning rules
+
+The rules live in `src/moringa_pipeline/transform/`, with the business mappings in
+`conf/mappings.yaml`, so an alias can be added without changing code. Every source row ends
+up in exactly one place: cleaned in `staging`, or quarantined in `ops.rejects`. Nothing is
+dropped silently. A rejected row carries the reason code of the first rule it breaks, a
+human-readable detail, and the original record as JSON.
+
+### Normalisation
+
+| Value | Rule | Examples from the data |
+| --- | --- | --- |
+| Email | Trim, lower-case, and remove a `+tag` from the part before `@` | `ROSE.OMONDI+promo@Mailbox.example` → `rose.omondi@mailbox.example` |
+| Phone | Keep the digits and write as E.164 `+254` + 9 digits. Accepts `07…`, `7…`, `2547…`, `+254 7…`, and spaces or dashes | `0712-345-678`, `+254 712 345678` → `+254712345678` |
+| Date | ISO `yyyy-mm-dd`; numeric dates are day first (`07/03/2026` = 7 March), unless the second number is over 12, which can only be month first (`12-21-2025` = 21 Dec); `5 Aug 2026` style | 197 `mm-dd-yyyy` and 545 `dd/mm/yyyy` dates in leads |
+| Program | Match aliases ignoring case, spaces and punctuation, to a program lineage | `SE`, `Software Eng`, `Full-Stack Software Engineering` → `software-engineering` |
+| Channel | Lead `source` matched to one of 9 channels | `FB`, `Facebook Ads`, `facebook` → Facebook; `Tik Tok` → TikTok |
+| Campaign | Salesforce writes paid campaigns three ways; all resolve to `<channel> - <topic>`, as in `campaigns.csv` | `Facebook April - Data Science`, `facebook-data-science-2026-04`, `FB_Apr_DS` → `facebook-data-science` |
+| Status, payment type, currency | Trim and change case | `ENROLLED `, `Refund`, `kes` → `enrolled`, `refund`, `KES` |
+| Spend text | Read the number and the currency symbol | `Ksh 50,500` → 50500 KES; `$450` → 450 USD |
+| Names, IDs | Trim and collapse repeated spaces | ` Rose  Mwangi ` → `Rose Mwangi` |
+
+### Identity
+
+A person is identified by normalised email, and by normalised phone when a lead has no email
+(400 leads). Applications and payments always carry an email. Removing `+tags` matters here:
+it is the only reason 391 payments' emails differed from their application's email, and
+after normalising, every payment with a known application matches it exactly.
+
+### Business rules
+
+- **Currency.** Every amount is converted to KES with `conf/fx_rates.csv`, a static rate table:
+  1 USD = 129 KES, the reference rate in `README_data.md`. Rates have a `valid_from` date, so
+  dated rates can be added later. The original amount, currency and rate are kept next to the
+  KES amount. Spend with a blank currency takes the currency of its symbol (`Ksh` → KES,
+  `$` → USD); 84 rows.
+- **Refunds.** They stay negative rows with type `refund`. Collected revenue is the sum of
+  payments and refunds in KES, and a refund is never counted as a payment. A payment must be
+  positive and a refund negative.
+- **Campaigns.** A lead with no campaign (blank or `N/A`, 6,056 leads) takes its channel from
+  its source. A campaign that is recognised decides the channel. Campaign text that matches
+  no known format is kept, with the channel from source and `campaign_unmatched = true`
+  (none in this data).
+- **Duplicate leads** (same person, several lead records: 1,472 people, 3,010 records) are
+  not removed here. The warehouse keeps every record and marks the latest per person as
+  primary, so lead counts count people.
+- **Unknown students.** 180 payments have a blank or unknown `application_id`. They are kept:
+  the money was received. They count towards total collected revenue but cannot be assigned
+  to an intake or program, and are reported as unallocated.
+- **Missing spend months** are left missing, not set to zero.
+
+### Reject reason codes
+
+| Code | Sources | Rule | Rows in this data |
+| --- | --- | --- | --- |
+| `MISSING_KEY` | all extracts | The row's ID is blank | 0 |
+| `INVALID_EMAIL` | leads | An email is given but is not a valid address | 0 |
+| `NO_IDENTITY` | all extracts | No usable email (or phone, for leads) | 0 |
+| `UNKNOWN_PROGRAM` | leads, applications, fees | Program matches no alias | 0 |
+| `UNKNOWN_SOURCE` | leads | Source matches no channel | 0 |
+| `UNKNOWN_INTAKE` | applications | Intake is not in `intakes.csv` | 0 |
+| `INVALID_STATUS` | applications | Status is not applied, admitted, enrolled, rejected or withdrawn | 0 |
+| `INVALID_DATE`, `INVALID_TIMESTAMP`, `INVALID_MONTH` | all | Date cannot be read, or does not exist | 0 |
+| `FUTURE_DATE` | leads, applications, payments | Date is after the exercise's today (2026-11-20) | **20 applications** |
+| `DECISION_BEFORE_APPLICATION` | applications | Decision date is before the application date | 0 |
+| `INVALID_AMOUNT` | payments, spend, fees | Amount cannot be read, or is zero | 0 |
+| `UNKNOWN_CURRENCY`, `CURRENCY_CONFLICT`, `NO_FX_RATE` | payments, spend | Currency missing or unknown, the symbol disagrees with the currency column, or no rate on that date | 0 |
+| `INVALID_PAYMENT_TYPE`, `AMOUNT_SIGN_MISMATCH` | payments | Type is not payment or refund, or the sign does not match the type | 0 |
+| `DUPLICATE_TRANSACTION` | payments | An identical copy of an earlier row with the same transaction ID; the first is kept | **284 payments** |
+| `CONFLICTING_TRANSACTION` | payments | Copies of a transaction ID that disagree; all are held back for Finance | 0 |
+| `UNKNOWN_CAMPAIGN` | spend | Campaign name does not match its channel column | 0 |
+| `DUPLICATE_KEY`, `INVALID_INTAKE` | all | A repeat of an earlier row's key in the same file, or a malformed intake code | 0 |
+
+The 20 future-dated applications were all applied in 2027, but decided in 2026, a year before
+they were applied. The applied year looks one too high. They are quarantined rather than
+corrected, because guessing a date would put a wrong date in the funnel without anyone
+noticing. Admissions should confirm the dates, and the rows reload once the source is fixed.
+
+Quarantining them has a knock-on effect: 34 payments (KES 1,802,500, 0.35% of net
+collections) belong to 11 of those applications. The payments stay in total revenue, but
+until the applications are fixed they cannot be assigned to an intake. With the 180 above,
+214 payments are unallocated.
+
+Rules for codes with no rows here still run on every load, and have unit tests in
+`tests/transform/`.
 
 ## Schema
 

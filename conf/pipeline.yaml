@@ -11,6 +11,10 @@
 # "Today" for the exercise (README_data.md). Used for future-date and freshness checks.
 as_of_date: 2026-11-20
 
+# Business mappings for the cleaning rules, and exchange rates to KES (relative to this file).
+mappings_file: mappings.yaml
+fx_rates_file: fx_rates.csv
+
 # Source extracts.
 sources:
   leads:

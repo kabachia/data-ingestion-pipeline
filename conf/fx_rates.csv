@@ -1,0 +1,3 @@
+currency,valid_from,rate_to_kes,rate_source
+KES,2020-01-01,1,base currency
+USD,2020-01-01,129,README_data.md suggested reference rate

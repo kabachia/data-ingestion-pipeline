@@ -1,0 +1,46 @@
+# Business mappings used by the cleaning rules. Matching ignores case, spaces and
+# punctuation: "Cyber Security", "cyber-security" and "CYBERSECURITY" are the same alias.
+# A value that matches no alias is quarantined in ops.rejects, never guessed.
+
+# Program lineage code -> every name used for it. Software Engineering was renamed
+# Full-Stack Software Engineering on 2026-03-01 (program_fees.csv); both names are one
+# lineage, and the warehouse keeps each name as a version (Type 2 SCD).
+programs:
+  software-engineering: [Software Engineering, Full-Stack Software Engineering, SE, Software Eng]
+  data-science: [Data Science, DS]
+  cybersecurity: [Cybersecurity, Cyber Security, CYBER]
+  ui-ux-design: [UI/UX Design, UX Design, UI/UX]
+
+# Marketing channel -> whether it has paid spend, and the names used for it in the lead
+# `source` field and inside campaign names (e.g. "FB_Jan_DS", "googleads-...").
+channels:
+  Facebook: {paid: true, aliases: [Facebook, FB, Facebook Ads]}
+  Google Ads: {paid: true, aliases: [Google Ads, Google, GA, googleads]}
+  Instagram: {paid: true, aliases: [Instagram, IG]}
+  LinkedIn: {paid: true, aliases: [LinkedIn, LI]}
+  TikTok: {paid: true, aliases: [TikTok, Tik Tok, TT]}
+  Organic: {paid: false, aliases: [Organic]}
+  Referral: {paid: false, aliases: [Referral]}
+  WhatsApp: {paid: false, aliases: [WhatsApp]}
+  Events: {paid: false, aliases: [Events]}
+
+# Topic part of a paid campaign name -> canonical topic. A paid campaign is
+# "<channel> - <topic>", the way campaigns.csv names it.
+campaign_topics:
+  Brand Awareness: [Brand Awareness, BRAND]
+  Data Science: [Data Science, DS]
+  Software Engineering: [Software Engineering, SE]
+  Cybersecurity: [Cybersecurity, CS]
+  UI/UX Design: [UI/UX Design, UX, UIUX Design]
+
+# Campaigns without spend, by the name Salesforce uses -> their channel.
+named_campaigns:
+  Referral Program: Referral
+  WhatsApp Broadcast: WhatsApp
+  Career Fair UoN: Events
+  Open Day Ngong Lane: Events
+  Open Day Westlands: Events
+  Nairobi Tech Expo 2026: Events
+
+# Campaign values that mean "no campaign recorded".
+no_campaign_values: ["", "N/A"]

@@ -14,6 +14,7 @@ from moringa_pipeline.logging_setup import configure_logging, new_run_id
 from moringa_pipeline.migrations import migrate
 from moringa_pipeline.runs import ensure_open, pipeline_run
 from moringa_pipeline.settings import get_settings, load_pipeline_config
+from moringa_pipeline.transform import transform
 
 log = logging.getLogger("moringa_pipeline.cli")
 
@@ -48,27 +49,41 @@ def cmd_migrate(_: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_extract(args: argparse.Namespace) -> int:
-    """Land new source files in the raw schema.
+def _run_step(args: argparse.Namespace, name: str, step) -> int:
+    """Run one pipeline step.
 
-    Without --run-id this command is a whole run: it opens one, and marks it success or
+    Without --run-id the command is a whole run: it opens one, and marks it success or
     failed. With --run-id it is one step of a run an orchestrator opened; it then leaves
     the run open, so a retry of the step can reuse it, and the orchestrator closes it.
     """
-    settings = get_settings()
     config = load_pipeline_config()
     engine = get_engine()
     try:
         if args.run_id:
             ensure_open(engine, args.run_id)
-            extract(engine, args.run_id, config, settings.data_dir, args.source)
+            step(engine, args.run_id, config)
         else:
             with pipeline_run(engine, config.as_of_date) as run_id:
-                extract(engine, run_id, config, settings.data_dir, args.source)
+                step(engine, run_id, config)
     except Exception:
-        log.exception("extract failed")
+        log.exception(f"{name} failed")
         return 1
     return 0
+
+
+def cmd_extract(args: argparse.Namespace) -> int:
+    """Land new source files in the raw schema."""
+    data_dir = get_settings().data_dir
+    return _run_step(args, "extract", lambda e, r, c: extract(e, r, c, data_dir, args.source))
+
+
+def cmd_transform(args: argparse.Namespace) -> int:
+    """Clean landed batches into staging; quarantine failed rows in ops.rejects."""
+    return _run_step(
+        args,
+        "transform",
+        lambda e, r, c: transform(e, r, c, args.source, full_refresh=args.full_refresh),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -85,6 +100,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--source", action="append", help="only this source (repeatable); default: all"
     )
     p_extract.set_defaults(func=cmd_extract)
+
+    p_transform = sub.add_parser("transform", help="clean landed batches into staging")
+    p_transform.add_argument("--run-id", help="add to an open run instead of starting one")
+    p_transform.add_argument(
+        "--source", action="append", help="only this source (repeatable); default: all"
+    )
+    p_transform.add_argument(
+        "--full-refresh", action="store_true", help="re-transform every batch, not only new ones"
+    )
+    p_transform.set_defaults(func=cmd_transform)
     return parser
 
 
