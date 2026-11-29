@@ -10,12 +10,13 @@ Two sources, split by what changes where:
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -49,11 +50,37 @@ class Settings(BaseSettings):
         )
 
 
-class SourceConfig(BaseModel):
-    """One input file and the column(s) that identify a row in it."""
+_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 
-    file: str
+
+def _check_identifier(name: str) -> str:
+    # Names from the config end up in SQL (table and column names), so only plain
+    # lower-case identifiers are allowed.
+    if not _IDENTIFIER.match(name):
+        raise ValueError(f"not a plain lower-case identifier: {name!r}")
+    return name
+
+
+class SourceConfig(BaseModel):
+    """One kind of input file: where to find it, its key and its expected header."""
+
+    pattern: str  # file name or glob, relative to DATA_DIR
     key: list[str]
+    columns: list[str]
+
+    @field_validator("columns")
+    @classmethod
+    def _columns_are_identifiers(cls, columns: list[str]) -> list[str]:
+        if len(set(columns)) != len(columns):
+            raise ValueError(f"duplicate column names: {columns}")
+        return [_check_identifier(c) for c in columns]
+
+    @model_validator(mode="after")
+    def _key_is_in_columns(self) -> SourceConfig:
+        missing = set(self.key) - set(self.columns)
+        if missing:
+            raise ValueError(f"key columns not in columns: {sorted(missing)}")
+        return self
 
 
 class PipelineConfig(BaseModel):
@@ -62,6 +89,17 @@ class PipelineConfig(BaseModel):
     as_of_date: date
     sources: dict[str, SourceConfig]
     reference: dict[str, SourceConfig]
+
+    @field_validator("sources", "reference")
+    @classmethod
+    def _names_are_identifiers(cls, value: dict[str, SourceConfig]) -> dict[str, SourceConfig]:
+        for name in value:
+            _check_identifier(name)
+        return value
+
+    def all_sources(self) -> dict[str, SourceConfig]:
+        """Reference tables first (other sources are checked against them), then extracts."""
+        return {**self.reference, **self.sources}
 
 
 @lru_cache

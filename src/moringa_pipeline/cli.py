@@ -9,8 +9,10 @@ import sys
 from sqlalchemy import text
 
 from moringa_pipeline.db import get_engine
+from moringa_pipeline.extract import extract
 from moringa_pipeline.logging_setup import configure_logging, new_run_id
 from moringa_pipeline.migrations import migrate
+from moringa_pipeline.runs import ensure_open, pipeline_run
 from moringa_pipeline.settings import get_settings, load_pipeline_config
 
 log = logging.getLogger("moringa_pipeline.cli")
@@ -46,6 +48,29 @@ def cmd_migrate(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_extract(args: argparse.Namespace) -> int:
+    """Land new source files in the raw schema.
+
+    Without --run-id this command is a whole run: it opens one, and marks it success or
+    failed. With --run-id it is one step of a run an orchestrator opened; it then leaves
+    the run open, so a retry of the step can reuse it, and the orchestrator closes it.
+    """
+    settings = get_settings()
+    config = load_pipeline_config()
+    engine = get_engine()
+    try:
+        if args.run_id:
+            ensure_open(engine, args.run_id)
+            extract(engine, args.run_id, config, settings.data_dir, args.source)
+        else:
+            with pipeline_run(engine, config.as_of_date) as run_id:
+                extract(engine, run_id, config, settings.data_dir, args.source)
+    except Exception:
+        log.exception("extract failed")
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moringa-pipeline", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -54,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("migrate", help="create or upgrade the warehouse schema").set_defaults(
         func=cmd_migrate
     )
+    p_extract = sub.add_parser("extract", help="land new source files in the raw schema")
+    p_extract.add_argument("--run-id", help="add to an open run instead of starting one")
+    p_extract.add_argument(
+        "--source", action="append", help="only this source (repeatable); default: all"
+    )
+    p_extract.set_defaults(func=cmd_extract)
     return parser
 
 

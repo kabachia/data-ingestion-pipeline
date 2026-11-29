@@ -1,29 +1,45 @@
-# What the pipeline processes. File names are relative to DATA_DIR (an env var).
-# Secrets and machine-specific values do not belong here; see .env.example.
+# What the pipeline processes. Secrets and machine-specific values do not belong here;
+# see .env.example.
+#
+# Each source has:
+#   pattern  file name or glob, relative to DATA_DIR. Every matching file not landed before
+#            is loaded, so an incremental extract can be dropped in next to the full one
+#            (e.g. leads_2026-11-27.csv matches "leads*.csv").
+#   key      column(s) that should identify one row in the source.
+#   columns  the header the file must have. A missing or unexpected column fails the run.
 
 # "Today" for the exercise (README_data.md). Used for future-date and freshness checks.
 as_of_date: 2026-11-20
 
-# Source extracts. `key` is the column(s) that should identify one row in the source.
+# Source extracts.
 sources:
   leads:
-    file: leads.csv
+    pattern: "leads*.csv"
     key: [lead_id]
+    columns: [lead_id, email, phone, full_name, program_interest, campaign, source,
+              created_date, updated_at]
   applications:
-    file: applications.csv
+    pattern: "applications*.csv"
     key: [application_id]
+    columns: [application_id, lead_id, email, program, intake, status, applied_date,
+              decision_date]
   payments:
-    file: payments.csv
+    pattern: "payments*.csv"
     key: [transaction_id]
+    columns: [transaction_id, student_email, application_id, amount, currency, payment_date,
+              type]
   campaigns:
-    file: campaigns.csv
+    pattern: "campaigns*.csv"
     key: [campaign, month]
+    columns: [campaign, channel, month, spend, currency]
 
 # Small reference tables.
 reference:
   program_fees:
-    file: program_fees.csv
+    pattern: "program_fees*.csv"
     key: [program, effective_from]
+    columns: [program, effective_from, fee_kes]
   intakes:
-    file: intakes.csv
+    pattern: "intakes*.csv"
     key: [intake]
+    columns: [intake, start_date]

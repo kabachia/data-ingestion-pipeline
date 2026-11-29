@@ -14,7 +14,7 @@ and is applied with `uv run moringa-pipeline migrate`.
 
 | Schema | Purpose | Written by |
 | --- | --- | --- |
-| `raw` | Source files exactly as received, every column as text, plus file name, row number and run ID | Extract step |
+| `raw` | Source files exactly as received, every column as text, plus batch and record number. Each landed file is one batch in `ops.source_files`, identified by content hash | Extract step |
 | `staging` | Typed, cleaned and normalised rows, still at source grain | Transform step |
 | `ops.rejects` | Rows that failed a cleaning rule, with a reason code and the original record | Transform step |
 | `ref` | Small reference data kept in the repo (FX rates) | Load step |

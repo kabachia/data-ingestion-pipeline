@@ -11,8 +11,9 @@ orchestrated by Airflow.
 
 | Path | Contents |
 | --- | --- |
-| `src/moringa_pipeline/` | The pipeline package (config, logging, database, CLI) |
-| `conf/pipeline.yaml` | Which source files to load and their keys; business settings |
+| `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, CLI |
+| `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
+| `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
 | `candidate_data/` | Source extracts and reference tables provided for the assessment |
 | `tests/` | pytest suite |
 | `airflow/` | Airflow DAGs, plugins and config mounted into the Airflow containers |
@@ -30,6 +31,27 @@ docker compose up -d postgres         # starts Postgres with the airflow and war
 uv run moringa-pipeline check-db      # confirms the pipeline can reach the warehouse
 uv run moringa-pipeline migrate       # creates or upgrades the warehouse schema
 ```
+
+## Running the pipeline
+
+```bash
+uv run moringa-pipeline extract                   # land new source files in the raw schema
+uv run moringa-pipeline extract --source leads    # just one source
+```
+
+`extract` loads each file matching a source's pattern in `conf/pipeline.yaml` into
+`raw.<source>` exactly as received, all columns as text, with its batch and record number.
+- Files are identified by a SHA-256 hash of their contents, recorded in `ops.source_files`.
+  Rerunning on the same files lands nothing. A new incremental file (e.g.
+  `leads_2026-11-27.csv`) lands as a new batch.
+- A file whose header doesn't match the configured columns, or which has a record with the
+  wrong number of fields, fails the run and lands nothing.
+- Each run is recorded in `ops.pipeline_runs`, with rows read and rows landed per source in
+  `ops.step_metrics`. The two counts are checked against each other.
+- Without `--run-id` a command is one whole run. With `--run-id <id>` it joins a run opened by
+  the orchestrator, and leaves it open so a retried task can reuse it.
+
+## Schema
 
 The warehouse schema is a set of numbered SQL migrations in
 `src/moringa_pipeline/sql/migrations/`. `migrate` applies the pending ones and records them,
