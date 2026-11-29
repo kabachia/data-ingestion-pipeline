@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from moringa_pipeline.db import get_engine
 from moringa_pipeline.logging_setup import configure_logging, new_run_id
+from moringa_pipeline.migrations import migrate
 from moringa_pipeline.settings import get_settings, load_pipeline_config
 
 log = logging.getLogger("moringa_pipeline.cli")
@@ -35,11 +36,24 @@ def cmd_check_db(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_migrate(_: argparse.Namespace) -> int:
+    """Create or upgrade the warehouse schema."""
+    try:
+        migrate(get_engine())
+    except Exception:
+        log.exception("migration failed")
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moringa-pipeline", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("show-config", help="print resolved settings").set_defaults(func=cmd_show_config)
     sub.add_parser("check-db", help="test the warehouse connection").set_defaults(func=cmd_check_db)
+    sub.add_parser("migrate", help="create or upgrade the warehouse schema").set_defaults(
+        func=cmd_migrate
+    )
     return parser
 
 

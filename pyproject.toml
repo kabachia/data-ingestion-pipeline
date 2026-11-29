@@ -32,6 +32,7 @@ packages = ["src/moringa_pipeline"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["integration: needs the Postgres test database (see tests/conftest.py)"]
 
 [tool.ruff]
 line-length = 100
