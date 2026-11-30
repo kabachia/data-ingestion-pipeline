@@ -106,6 +106,12 @@ def test_without_a_webhook_the_alert_is_only_logged(caplog):
     assert "alert (stub" in caplog.text
 
 
+def test_a_blank_webhook_setting_means_no_webhook(monkeypatch):
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "  ")
+
+    assert Settings(_env_file=None).slack_webhook_url is None
+
+
 def test_an_unreachable_webhook_does_not_raise(caplog):
     settings = Settings(_env_file=None, slack_webhook_url="http://127.0.0.1:9/nothing-here")
 

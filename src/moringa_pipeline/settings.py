@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     slack_webhook_url: SecretStr | None = None
     alert_environment: str = "local"  # shown in alerts, e.g. dev, staging, production
 
+    @field_validator("slack_webhook_url", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        # .env.example ships SLACK_WEBHOOK_URL= (empty); that means "no webhook".
+        return None if isinstance(value, str) and not value.strip() else value
+
     def warehouse_url(self) -> URL:
         """SQLAlchemy URL for the warehouse. ``URL.create`` escapes special characters."""
         return URL.create(
