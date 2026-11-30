@@ -1,4 +1,5 @@
-# The dashboard (Flask + Dash) served by gunicorn.
+# The pipeline CLI and the dashboard (Flask + Dash, served by gunicorn) in one image.
+# docker-compose.yml runs it twice: pipeline-init (the CLI, once) and dashboard (the default).
 #
 # Same locked dependencies as the pipeline (uv.lock), no Airflow. Runs as a non-root user.
 # Config (conf/dashboard_users.yaml) is mounted at run time; passwords and the session key
@@ -13,18 +14,22 @@ ENV UV_COMPILE_BYTECODE=1 \
     PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1
 
-RUN useradd --create-home --uid 10001 app
+# Install as the runtime user: a `chown -R` afterwards would copy the whole venv into a new
+# layer and roughly triple the image size.
+RUN useradd --create-home --uid 10001 app && mkdir /app && chown app /app
+USER app
 WORKDIR /app
 
 # Dependencies first, so a code change does not reinstall them.
-COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --locked --no-dev --no-install-project
-COPY README.md ./
-COPY src ./src
-COPY conf ./conf
-RUN uv sync --locked --no-dev --no-editable && chown -R app /app
-
-USER app
+COPY --chown=app pyproject.toml uv.lock .python-version ./
+RUN --mount=type=cache,target=/home/app/.cache/uv,uid=10001 \
+    uv sync --locked --no-dev --no-install-project
+COPY --chown=app README.md ./
+COPY --chown=app src ./src
+COPY --chown=app conf ./conf
+RUN --mount=type=cache,target=/home/app/.cache/uv,uid=10001 \
+    uv sync --locked --no-dev --no-editable \
+    && moringa-pipeline --help > /dev/null
 EXPOSE 8050
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8050/healthz')"

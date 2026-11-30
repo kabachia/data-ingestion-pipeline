@@ -83,6 +83,15 @@ def migrate(engine: Engine) -> list[str]:
         _run_script(conn, _BOOTSTRAP)
         applied = _applied(conn)
 
+    known = {m.version for m in discover()}
+    newer = sorted(set(applied) - known)
+    if newer:
+        # Expected after a rollback to an older release: migrations are written to be
+        # backward compatible, so older code keeps working (README, "Release and rollback").
+        log.warning(
+            "database has migrations this code does not know",
+            extra={"step": "migrate", "unknown_versions": newer},
+        )
     done: list[str] = []
     for migration in discover():
         if migration.version in applied:

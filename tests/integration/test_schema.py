@@ -38,6 +38,24 @@ def test_changed_migration_file_is_refused(test_engine):
             )
 
 
+def test_older_code_runs_against_a_newer_schema(test_engine, caplog):
+    """A rollback: the database has a migration the deployed code has never seen."""
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "insert into ops.schema_migrations (version, filename, checksum) "
+                "values (999, 'V999__from_a_newer_release.sql', 'x')"
+            )
+        )
+    try:
+        assert migrate(test_engine) == []
+        warning = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert warning and warning[0].unknown_versions == [999]
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(text("delete from ops.schema_migrations where version = 999"))
+
+
 def test_every_fact_table_states_its_grain(db):
     for table in FACT_TABLES:
         comment = db.execute(

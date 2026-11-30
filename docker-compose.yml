@@ -1,14 +1,16 @@
-# Local development stack: PostgreSQL + Apache Airflow 3 (LocalExecutor).
-# Based on the official Airflow docker-compose.yaml; not intended for production.
+# The whole stack: PostgreSQL, the pipeline, the dashboard and Apache Airflow 3 (LocalExecutor).
+# The Airflow part is based on the official docker-compose.yaml; a local stack, not production.
 #
-# Usage:
+# Usage (one command once .env exists):
 #   cp .env.example .env          # then edit values (set AIRFLOW_UID=$(id -u) on Linux/WSL)
-#   docker compose build
-#   docker compose up airflow-init
-#   docker compose up -d
+#   docker compose up -d --build --wait
+#
+# Start-up order: postgres -> pipeline-init (migrate, then load candidate_data) -> dashboard;
+# postgres -> airflow-init -> the Airflow services. Later loads are the Airflow DAG's job.
+#
+#   Dashboard:   http://localhost:8050   (accounts in .env, DASHBOARD_*_PASSWORD)
 #   Airflow UI:  http://localhost:8080   (login from .env, default airflow / airflow)
 #   Warehouse:   postgresql://warehouse:warehouse@localhost:5432/warehouse
-#   Dashboard:   http://localhost:8050       (accounts in .env, DASHBOARD_*_PASSWORD)
 
 x-airflow-common:
   &airflow-common
@@ -55,6 +57,35 @@ x-airflow-common:
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
     &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+# The pipeline and dashboard image (docker/app/Dockerfile): no Airflow inside.
+x-app-common:
+  &app-common
+  build:
+    context: .
+    dockerfile: docker/app/Dockerfile
+  image: ${APP_IMAGE_NAME:-moringa-app:local}
+  environment:
+    WAREHOUSE_HOST: postgres
+    WAREHOUSE_PORT: "5432"
+    WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+    WAREHOUSE_USER: ${WAREHOUSE_USER:-warehouse}
+    WAREHOUSE_PASSWORD: ${WAREHOUSE_PASSWORD:-warehouse}
+    DATA_DIR: /data
+    PIPELINE_CONFIG: /app/conf/pipeline.yaml
+    LOG_FORMAT: json
+    SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+    ALERT_ENVIRONMENT: ${ALERT_ENVIRONMENT:-local}
+    DASHBOARD_SECRET_KEY: ${DASHBOARD_SECRET_KEY:-dev-only-change-me}
+    DASHBOARD_AUTH_MODE: ${DASHBOARD_AUTH_MODE:-form}
+    DASHBOARD_CACHE_SECONDS: ${DASHBOARD_CACHE_SECONDS:-600}
+    # No defaults: an account whose password is not set cannot sign in.
+    DASHBOARD_ADMISSIONS_PASSWORD: ${DASHBOARD_ADMISSIONS_PASSWORD:-}
+    DASHBOARD_FINANCE_PASSWORD: ${DASHBOARD_FINANCE_PASSWORD:-}
+    DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+  depends_on:
     postgres:
       condition: service_healthy
 
@@ -169,35 +200,36 @@ services:
       _PIP_ADDITIONAL_REQUIREMENTS: ''
     user: "0:0"
 
-  # The dashboard (docker/app/Dockerfile): http://localhost:8050
-  dashboard:
-    build:
-      context: .
-      dockerfile: docker/app/Dockerfile
-    image: ${DASHBOARD_IMAGE_NAME:-moringa-dashboard:local}
-    environment:
-      WAREHOUSE_HOST: postgres
-      WAREHOUSE_PORT: "5432"
-      WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
-      WAREHOUSE_USER: ${WAREHOUSE_USER:-warehouse}
-      WAREHOUSE_PASSWORD: ${WAREHOUSE_PASSWORD:-warehouse}
-      DASHBOARD_SECRET_KEY: ${DASHBOARD_SECRET_KEY:-dev-only-change-me}
-      DASHBOARD_AUTH_MODE: ${DASHBOARD_AUTH_MODE:-form}
-      DASHBOARD_CACHE_SECONDS: ${DASHBOARD_CACHE_SECONDS:-600}
-      # No defaults: an account whose password is not set cannot sign in.
-      DASHBOARD_ADMISSIONS_PASSWORD: ${DASHBOARD_ADMISSIONS_PASSWORD:-}
-      DASHBOARD_FINANCE_PASSWORD: ${DASHBOARD_FINANCE_PASSWORD:-}
-      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+  # One-off, on every `up`: create or upgrade the warehouse schema, then run the pipeline
+  # over candidate_data. Both are idempotent, so a restart reloads nothing that is already
+  # loaded. A failed run (e.g. a critical data-quality check) is recorded and alerted, and
+  # does not stop the dashboard from starting: the dashboard shows the failed run's status.
+  pipeline-init:
+    <<: *app-common
+    command:
+      - sh
+      - -c
+      - |
+        moringa-pipeline migrate || exit 1
+        moringa-pipeline run || echo "pipeline run failed; see ops.pipeline_runs and the alert"
     volumes:
-      # Accounts and roles can change without a rebuild.
-      - ./conf/dashboard_users.yaml:/app/conf/dashboard_users.yaml:ro
+      - ./conf:/app/conf:ro
+      - ./candidate_data:/data:ro
+    restart: "no"
+
+  # The dashboard: http://localhost:8050
+  dashboard:
+    <<: *app-common
+    volumes:
+      # Accounts, roles and pipeline config can change without a rebuild.
+      - ./conf:/app/conf:ro
     ports:
       # Bound to this machine only. Put a proxy (and SSO) in front before exposing it.
       - "127.0.0.1:${DASHBOARD_HOST_PORT:-8050}:8050"
     restart: always
     depends_on:
-      postgres:
-        condition: service_healthy
+      pipeline-init:
+        condition: service_completed_successfully
 
   # Run ad-hoc Airflow commands: docker compose run --rm airflow-cli airflow dags list
   airflow-cli:

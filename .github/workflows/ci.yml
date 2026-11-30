@@ -3,6 +3,12 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_call:  # the release workflow runs all of this before publishing anything
+
+# A newer push to the same branch makes an older run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint-and-test:
@@ -52,3 +58,55 @@ jobs:
 
       - name: Test
         run: uv run pytest
+
+  # Both images build, the DAG imports inside the real Airflow image, and the stack starts
+  # from an empty database with one command and passes the smoke test.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the pipeline + dashboard image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/app/Dockerfile
+          tags: moringa-app:local
+          load: true
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+
+      - name: Build the Airflow image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/airflow/Dockerfile
+          tags: moringa-airflow:local
+          load: true
+          cache-from: type=gha,scope=airflow
+          cache-to: type=gha,mode=max,scope=airflow
+
+      - name: DAGs import in the Airflow image
+        run: >-
+          docker run --rm
+          -v "$PWD/airflow/dags:/opt/airflow/dags:ro"
+          -v "$PWD/docker/airflow:/check:ro"
+          moringa-airflow:local python /check/check_dags.py
+
+      - name: Start postgres, load the data, start the dashboard
+        run: |
+          cp .env.example .env
+          docker compose up -d --no-build --wait --wait-timeout 300 dashboard
+
+      - name: Smoke test
+        run: scripts/smoke_test.sh http://localhost:8050
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color pipeline-init dashboard postgres
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v

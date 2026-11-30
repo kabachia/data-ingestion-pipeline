@@ -4,8 +4,8 @@ Moringa admissions funnel and revenue pipeline: messy source CSVs → raw and st
 layers → a star-schema warehouse in Postgres → a Dash dashboard served from Flask,
 orchestrated by Airflow.
 
-> Work in progress. Sections for architecture, release and rollback, and known limitations
-> are added as each part is built.
+> Work in progress. Sections for architecture, decisions and known limitations are added
+> in the last step.
 
 ## Repository layout
 
@@ -23,10 +23,38 @@ orchestrated by Airflow.
 | `candidate_data/` | Source extracts and reference tables provided for the assessment |
 | `tests/` | pytest suite; `tests/fixtures/small/` is a hand-made dataset with known answers |
 | `airflow/dags/` | The Airflow DAG (`moringa_pipeline.py`) |
-| `docker/` | Postgres init script; Airflow image with the pipeline installed |
-| `docker-compose.yml` | Postgres and Airflow for local development |
+| `docker/` | Postgres init script; the app image (pipeline CLI + dashboard); the Airflow image |
+| `docker-compose.yml` | The whole stack: Postgres, first load, dashboard, Airflow |
+| `scripts/smoke_test.sh` | Checks a running stack: sign-in, data present, roles enforced |
+| `.github/workflows/` | CI on every push; release on a version tag |
+
+## Quick start
+
+Requires Docker. One command starts everything, from an empty database to a dashboard with
+the candidate data loaded:
+
+```bash
+cp .env.example .env                  # demo settings; on Linux/WSL set AIRFLOW_UID=$(id -u)
+docker compose up -d --build --wait   # returns once every service is healthy (first build: minutes)
+scripts/smoke_test.sh                 # optional: checks sign-in, data and roles
+```
+
+| What | Where |
+| --- | --- |
+| Dashboard | http://localhost:8050 (`finance` / `finance-demo`; other accounts under [Dashboard](#dashboard)) |
+| Airflow | http://localhost:8080 (`airflow` / `airflow`; the DAG starts paused) |
+| Warehouse | `postgresql://warehouse:warehouse@localhost:5432/warehouse` |
+
+Start-up order is handled by Compose: `postgres` → `pipeline-init` (creates or upgrades the
+schema, then runs the pipeline over `candidate_data/`; both idempotent) → `dashboard`, and
+`postgres` → `airflow-init` → the Airflow services, which run later loads on schedule.
+`pipeline-init` runs on every `up` and loads only files it has not seen. If its run fails
+(for example a critical data-quality check), the failure is recorded and alerted, and the
+dashboard still starts and shows that status.
 
 ## Development setup
+
+For working on the code outside containers. Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
 Requires [uv](https://docs.astral.sh/uv/) and Docker.
 
@@ -283,7 +311,7 @@ This was tested by injecting a warehouse row with no source record. `check` fail
 **Running it.**
 
 ```bash
-docker compose build && docker compose up airflow-init && docker compose up -d
+docker compose up -d --build         # also runs airflow-init first
 # UI: http://localhost:8080 (airflow / airflow). The DAG starts paused: unpause it, or
 docker compose run --rm airflow-cli airflow dags test moringa_admissions_pipeline
 ```
@@ -310,7 +338,7 @@ redone. Re-transforming after a cleaning-rule change is
 A Flask app serves the Plotly Dash dashboard at `/dashboard/` (`src/moringa_bi/`).
 
 ```bash
-docker compose up -d dashboard    # http://localhost:8050, gunicorn in its own image (docker/app/Dockerfile)
+docker compose up -d dashboard    # http://localhost:8050, gunicorn (docker/app/Dockerfile)
 uv run moringa-dashboard          # or the development server, from the checkout
 ```
 
@@ -377,5 +405,56 @@ Integration tests (marked `integration`) use a separate `warehouse_test` databas
 compose Postgres creates on first start. They wipe and rebuild its schema on each run, and are
 skipped if it is unreachable. Run only the fast unit tests with `uv run pytest -m "not integration"`.
 
-CI (`.github/workflows/ci.yml`) runs the same lint and test commands on every push, against a
-Postgres service container, and fails instead of skipping if the database is missing.
+CI (`.github/workflows/ci.yml`) runs on every push and pull request, in two parallel jobs:
+1. **Lint and test:** the same commands as above, against a Postgres service container.
+   It fails instead of skipping if the database is missing.
+2. **Images:** builds both images, imports the DAGs inside the real Airflow image
+   (`docker/airflow/check_dags.py`), then starts the stack from an empty database with
+   `docker compose up` and runs `scripts/smoke_test.sh` against it.
+
+## Release and rollback
+
+**Versions.** A release is a Git tag `vX.Y.Z` matching `version` in `pyproject.toml`
+(semantic versioning: a minor version adds things, a major version changes a definition a
+report depends on). Every release is one commit, one pair of images, one set of migrations.
+
+**Releasing.**
+1. Merge to `main` with CI green. Bump `version` in `pyproject.toml` in the same pull request.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. `.github/workflows/release.yml` runs the full CI again on the tag, then publishes
+   `ghcr.io/kabachia/data-ingestion-pipeline/app:0.2.0` and `.../airflow:0.2.0` and creates
+   a GitHub release with generated notes. It refuses a tag that does not match the version.
+4. Deploy by pinning the images, then check:
+   ```bash
+   pg_dump -Fc warehouse > warehouse_before_0.2.0.dump      # a restore point
+   APP_IMAGE_NAME=ghcr.io/kabachia/data-ingestion-pipeline/app:0.2.0 \
+   AIRFLOW_IMAGE_NAME=ghcr.io/kabachia/data-ingestion-pipeline/airflow:0.2.0 \
+     docker compose pull && docker compose up -d --no-build
+   scripts/smoke_test.sh
+   ```
+   (Set the two image names in `.env` on the server so later restarts keep them.)
+   `pipeline-init` applies the new migrations before the dashboard starts. Images are
+   never tagged `latest`, so a host always runs a version someone chose.
+
+**Rules that make rollback safe.**
+- **Migrations are forward-only and backward compatible** (expand, then contract): a
+  release may add tables, columns, indexes and views, but must not drop or rename anything
+  the previous release reads. Removing something takes two releases: stop using it, then
+  drop it. So the previous release's code always runs against the newer schema. On start it
+  logs `database has migrations this code does not know`, which is expected after a rollback.
+- **Applied migrations never change** (checksums in `ops.schema_migrations` enforce it). A
+  bad migration is undone by a new one.
+- **Loads are idempotent**, so any run can be repeated after a rollback without duplicating
+  data.
+
+**Rolling back.**
+1. Point the image names back at the previous version and restart:
+   `APP_IMAGE_NAME=.../app:0.1.0 AIRFLOW_IMAGE_NAME=.../airflow:0.1.0 docker compose up -d --no-build`,
+   then `scripts/smoke_test.sh`. This takes about a minute, and nothing in the database
+   has to change.
+2. If the bad release also wrote wrong data (for example a cleaning rule bug), rebuild the
+   derived layers with the old code: `moringa-pipeline transform --full-refresh` then `load`.
+   Raw data is never modified, so this always gets back to a correct warehouse.
+3. Only if a migration itself damaged data: restore the `pg_dump` taken before the
+   release, then rerun the pipeline to pick up files that arrived since.
+4. Record what happened, and fix forward in a new release.
