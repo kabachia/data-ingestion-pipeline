@@ -1,0 +1,6 @@
+transaction_id,student_email,application_id,amount,currency,payment_date,type
+T-1,rose@x.example,APP-1,105000,KES,2026-03-25,payment
+T-1,ROSE+web@x.example,APP-1,105000,kes,2026-03-25,Payment
+T-2,ROSE@X.EXAMPLE,APP-1,813.95,USD,2026-04-25,payment
+T-3,rose@x.example,APP-1,-20000,KES,2026-05-01,Refund
+T-4,stranger@x.example,,50000,KES,2026-04-01,payment

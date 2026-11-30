@@ -43,10 +43,8 @@ FILES = {
 
 
 @pytest.fixture
-def engine(test_engine):
-    with test_engine.begin() as conn:
-        conn.execute(text("truncate ops.source_files, ops.pipeline_runs cascade"))
-    return test_engine
+def engine(clean_engine):
+    return clean_engine
 
 
 @pytest.fixture

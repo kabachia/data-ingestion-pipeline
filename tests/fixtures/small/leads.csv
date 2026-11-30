@@ -1,0 +1,7 @@
+lead_id,email,phone,full_name,program_interest,campaign,source,created_date,updated_at
+L-1,rose@x.example,0711000001,Rose A,Software Engineering,FB_Dec_SE,FB,2025-12-29,2025-12-29 10:00:00
+L-2,Rose+promo@X.example,+254 711 000001,Rose Achieng,Full-Stack Software Engineering,facebook-software-engineering-2026-03,Facebook Ads,2026-03-02,2026-03-03 09:00:00
+L-3,,0711-000-001,Rose,SE,,WhatsApp,05/01/2026,2026-01-05 08:00:00
+L-4,,+254 722 000004,Ali B,DS,N/A,Organic,30/12/2025,2025-12-30 12:00:00
+L-5,grace@x.example,0733000005,Grace C,UX Design,Career Fair UoN,Events,10 Feb 2026,2026-02-10 15:00:00
+L-6,bad@x.example,0744000006,Bad Program,Blockchain,,Organic,2026-02-01,2026-02-01 09:00:00

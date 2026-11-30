@@ -44,10 +44,27 @@ def test_engine():
     engine.dispose()
 
 
+def reset_data(engine) -> None:
+    """Empty every table the pipeline writes; keep the schema and dim_date.
+
+    Every table with pipeline data references ops.pipeline_runs (directly or through
+    ops.source_files), so truncating it with CASCADE clears them all.
+    """
+    with engine.begin() as conn:
+        conn.execute(text("truncate ops.pipeline_runs, ref.fx_rate cascade"))
+
+
 @pytest.fixture
-def db(test_engine):
+def clean_engine(test_engine):
+    """The test database with no data left over from earlier tests."""
+    reset_data(test_engine)
+    return test_engine
+
+
+@pytest.fixture
+def db(clean_engine):
     """A connection whose changes are rolled back after the test."""
-    with test_engine.connect() as conn:
+    with clean_engine.connect() as conn:
         transaction = conn.begin()
         conn.execute(
             text(

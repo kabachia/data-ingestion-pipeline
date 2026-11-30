@@ -153,7 +153,10 @@ every fact table has one.
 
 **Persons are resolved across all sources.** `dim_person` is keyed on normalised email,
 falling back to normalised phone in E.164 format (`+2547…`) when a row has no email.
-`identity_key` records which of the two was used. Leads, applications and payments all
+`identity_key` records which of the two was used. A lead with no email is linked to an email
+person when exactly one email person's leads use the same phone, and becomes a person of its
+own otherwise (an ambiguous phone is never guessed). The person's name and phone come from
+their most recently updated lead. Leads, applications and payments all
 point at the same person, which is how the funnel follows one person from lead to payment.
 Applications reach leads through the person, and `lead_id` is kept only as a degenerate
 dimension, because 240 applications have a blank (113) or unknown `lead_id`.
@@ -195,7 +198,12 @@ admitted and then withdrew.
 reported spend. Queries must treat such a month as unknown, not as free.
 
 **Load-friendly keys.** Each fact has a surrogate key plus a unique natural key. Loads upsert
-on the natural key, and `_source_row_hash` lets a rerun skip unchanged rows.
+on the natural key and only write rows whose values changed, so a rerun writes nothing.
+`_source_row_hash` records the cleaned source row each fact came from.
+
+**Lead intake attribution** follows `README_data.md`: a lead belongs to the first intake whose
+start date is at least 14 days after the lead was created. A lead created too late for any
+known intake has no intake (`intake_key` null) until a later intake is added.
 
 ## Naming conventions
 

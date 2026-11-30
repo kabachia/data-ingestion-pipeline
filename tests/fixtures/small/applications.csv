@@ -1,0 +1,5 @@
+application_id,lead_id,email,program,intake,status,applied_date,decision_date
+APP-1,L-2,ROSE@X.EXAMPLE,Full-Stack Software Engineering,2026-05,Enrolled ,2026-03-10,2026-03-20
+APP-2,L-5,grace@x.example,UI/UX,2026-03,admitted,2026-02-15,2026-02-25
+APP-3,L-404,ali.b@x.example,DS,2026-03,REJECTED,2026-01-20,2026-02-01
+APP-4,L-5,grace@x.example,UI/UX,2026-03,Enrolled,2027-02-01,2026-02-10

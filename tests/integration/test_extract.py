@@ -69,11 +69,8 @@ def data_dir(tmp_path):
 
 
 @pytest.fixture
-def engine(test_engine):
-    """The test database with no runs or landed files left over from other tests."""
-    with test_engine.begin() as conn:
-        conn.execute(text("truncate ops.source_files, ops.pipeline_runs cascade"))
-    return test_engine
+def engine(clean_engine):
+    return clean_engine
 
 
 def _scalar(engine, query, **params):

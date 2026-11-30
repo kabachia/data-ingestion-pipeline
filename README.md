@@ -14,11 +14,12 @@ orchestrated by Airflow.
 | `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, transform, CLI |
 | `src/moringa_pipeline/transform/` | Cleaning rules: value normalisers, mappings, FX, one function per source |
 | `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
+| `src/moringa_pipeline/sql/load/` | Warehouse load: one upsert per dimension and fact |
 | `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
 | `conf/mappings.yaml` | Program, channel and campaign aliases used by the cleaning rules |
 | `conf/fx_rates.csv` | Exchange rates to KES |
 | `candidate_data/` | Source extracts and reference tables provided for the assessment |
-| `tests/` | pytest suite |
+| `tests/` | pytest suite; `tests/fixtures/small/` is a hand-made dataset with known answers |
 | `airflow/` | Airflow DAGs, plugins and config mounted into the Airflow containers |
 | `docker/` | Container setup files (Postgres init script) |
 | `docker-compose.yml` | Postgres and Airflow for local development |
@@ -42,6 +43,8 @@ uv run moringa-pipeline extract                   # land new source files in the
 uv run moringa-pipeline extract --source leads    # just one source
 uv run moringa-pipeline transform                 # clean new batches into staging
 uv run moringa-pipeline transform --full-refresh  # re-clean every batch, e.g. after a rule change
+uv run moringa-pipeline load                      # upsert the star schema from staging
+uv run moringa-pipeline run                       # all three steps as one run
 ```
 
 `extract` loads each file matching a source's pattern in `conf/pipeline.yaml` into
@@ -59,6 +62,18 @@ uv run moringa-pipeline transform --full-refresh  # re-clean every batch, e.g. a
   code, a detail and the raw record.
 - Every batch reconciles: rows in raw = rows in staging + rows rejected, or the run fails.
 - Each batch is written in one transaction, so a failed run leaves it pending for the retry.
+
+`load` builds the warehouse (`dw`) from the current version of every staging record, and
+upserts on natural keys.
+- It recomputes the values that depend on other rows each time: which person a row belongs
+  to, the program version valid on the event date, the intake a lead is attributed to, and
+  the primary lead per person. An incremental file that changes one lead can therefore move
+  "primary" to another lead.
+- Only rows whose values changed are written. Running it twice on the same input writes
+  nothing.
+- The whole load is one transaction. A staging row that cannot find its dimension (for
+  example an unknown intake) fails it, and the warehouse is left exactly as it was.
+- The SQL is in `src/moringa_pipeline/sql/load/`, one file per table, run in name order.
 
 - Without `--run-id` a command is one whole run. With `--run-id <id>` it joins a run opened by
   the orchestrator, and leaves it open so a retried task can reuse it.
@@ -88,7 +103,8 @@ human-readable detail, and the original record as JSON.
 ### Identity
 
 A person is identified by normalised email, and by normalised phone when a lead has no email
-(400 leads). Applications and payments always carry an email. Removing `+tags` matters here:
+(400 leads). A lead with no email whose phone is used by exactly one email person belongs
+to that person (62 leads). The others are people identified by phone alone (336). Applications and payments always carry an email. Removing `+tags` matters here:
 it is the only reason 391 payments' emails differed from their application's email, and
 after normalising, every payment with a known application matches it exactly.
 

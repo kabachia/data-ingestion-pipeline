@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from moringa_pipeline.db import get_engine
 from moringa_pipeline.extract import extract
+from moringa_pipeline.load import load
 from moringa_pipeline.logging_setup import configure_logging, new_run_id
 from moringa_pipeline.migrations import migrate
 from moringa_pipeline.runs import ensure_open, pipeline_run
@@ -86,6 +87,23 @@ def cmd_transform(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_load(args: argparse.Namespace) -> int:
+    """Upsert the star schema from staging."""
+    return _run_step(args, "load", load)
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """Extract, transform and load as one run."""
+    data_dir = get_settings().data_dir
+
+    def all_steps(engine, run_id, config):
+        extract(engine, run_id, config, data_dir)
+        transform(engine, run_id, config, full_refresh=args.full_refresh)
+        load(engine, run_id, config)
+
+    return _run_step(args, "run", all_steps)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moringa-pipeline", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -110,6 +128,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--full-refresh", action="store_true", help="re-transform every batch, not only new ones"
     )
     p_transform.set_defaults(func=cmd_transform)
+
+    p_load = sub.add_parser("load", help="upsert the star schema from staging")
+    p_load.add_argument("--run-id", help="add to an open run instead of starting one")
+    p_load.set_defaults(func=cmd_load)
+
+    p_run = sub.add_parser("run", help="extract, transform and load as one run")
+    p_run.add_argument("--run-id", help="add to an open run instead of starting one")
+    p_run.add_argument(
+        "--full-refresh", action="store_true", help="re-transform every batch, not only new ones"
+    )
+    p_run.set_defaults(func=cmd_run)
     return parser
 
 
