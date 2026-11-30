@@ -1,0 +1,12 @@
+# Keep the build context small: images copy only what their Dockerfiles name.
+.git
+.venv
+.env
+**/__pycache__
+.pytest_cache
+.ruff_cache
+candidate_data
+data
+docs
+airflow/logs
+tests

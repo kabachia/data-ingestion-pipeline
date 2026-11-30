@@ -8,6 +8,7 @@
 #   docker compose up -d
 #   Airflow UI:  http://localhost:8080   (login from .env, default airflow / airflow)
 #   Warehouse:   postgresql://warehouse:warehouse@localhost:5432/warehouse
+#   Dashboard:   http://localhost:8050       (accounts in .env, DASHBOARD_*_PASSWORD)
 
 x-airflow-common:
   &airflow-common
@@ -167,6 +168,36 @@ services:
       _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
       _PIP_ADDITIONAL_REQUIREMENTS: ''
     user: "0:0"
+
+  # The dashboard (docker/app/Dockerfile): http://localhost:8050
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    image: ${DASHBOARD_IMAGE_NAME:-moringa-dashboard:local}
+    environment:
+      WAREHOUSE_HOST: postgres
+      WAREHOUSE_PORT: "5432"
+      WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+      WAREHOUSE_USER: ${WAREHOUSE_USER:-warehouse}
+      WAREHOUSE_PASSWORD: ${WAREHOUSE_PASSWORD:-warehouse}
+      DASHBOARD_SECRET_KEY: ${DASHBOARD_SECRET_KEY:-dev-only-change-me}
+      DASHBOARD_AUTH_MODE: ${DASHBOARD_AUTH_MODE:-form}
+      DASHBOARD_CACHE_SECONDS: ${DASHBOARD_CACHE_SECONDS:-600}
+      # No defaults: an account whose password is not set cannot sign in.
+      DASHBOARD_ADMISSIONS_PASSWORD: ${DASHBOARD_ADMISSIONS_PASSWORD:-}
+      DASHBOARD_FINANCE_PASSWORD: ${DASHBOARD_FINANCE_PASSWORD:-}
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+    volumes:
+      # Accounts and roles can change without a rebuild.
+      - ./conf/dashboard_users.yaml:/app/conf/dashboard_users.yaml:ro
+    ports:
+      # Bound to this machine only. Put a proxy (and SSO) in front before exposing it.
+      - "127.0.0.1:${DASHBOARD_HOST_PORT:-8050}:8050"
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # Run ad-hoc Airflow commands: docker compose run --rm airflow-cli airflow dags list
   airflow-cli:

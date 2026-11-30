@@ -310,8 +310,13 @@ redone. Re-transforming after a cleaning-rule change is
 A Flask app serves the Plotly Dash dashboard at `/dashboard/` (`src/moringa_bi/`).
 
 ```bash
-uv run moringa-dashboard          # http://localhost:8050  (production: gunicorn 'moringa_bi.app:create_app()')
+docker compose up -d dashboard    # http://localhost:8050, gunicorn in its own image (docker/app/Dockerfile)
+uv run moringa-dashboard          # or the development server, from the checkout
 ```
+
+The container is published on `127.0.0.1` only and reads passwords and the session key
+from `.env`; `conf/dashboard_users.yaml` is mounted, so account changes need only
+`docker compose restart dashboard`.
 
 | Account (demo passwords in `.env.example`) | Role | Views |
 | --- | --- | --- |
