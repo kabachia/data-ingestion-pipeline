@@ -44,7 +44,8 @@ uv run moringa-pipeline extract --source leads    # just one source
 uv run moringa-pipeline transform                 # clean new batches into staging
 uv run moringa-pipeline transform --full-refresh  # re-clean every batch, e.g. after a rule change
 uv run moringa-pipeline load                      # upsert the star schema from staging
-uv run moringa-pipeline run                       # all three steps as one run
+uv run moringa-pipeline check                     # data-quality checks
+uv run moringa-pipeline run                       # extract, transform, load and check as one run
 ```
 
 `extract` loads each file matching a source's pattern in `conf/pipeline.yaml` into
@@ -164,6 +165,40 @@ until the applications are fixed they cannot be assigned to an intake. With the 
 
 Rules for codes with no rows here still run on every load, and have unit tests in
 `tests/transform/`.
+
+## Data-quality checks and alerts
+
+`check` (and the last step of `run`) runs the checks in
+[`conf/dq_checks.yaml`](conf/dq_checks.yaml), our own small framework: each check is one SQL
+query measuring a number, which passes when it is at or below a threshold. Adding a check is
+a few lines of YAML.
+
+| Kind | What it measures | Severity |
+| --- | --- | --- |
+| Keys | Nulls and duplicates in every fact's natural key and every dimension's key | critical |
+| Referential integrity | Fact foreign keys with no matching dimension row | critical |
+| Accepted values | Application status, payment type, currency, channel outside the allowed list | critical |
+| Row-count reconciliation | Per source: raw rows = staging + rejected rows, and current staging rows = warehouse rows | critical |
+| Reject rate | Share of a source's rows quarantined: over 5% is a warning, over 50% (a changed source format) is critical | warning / critical |
+| Freshness | Days between the newest lead, payment and spend month and the business "today" | critical |
+| Business rules | No future-dated facts; one primary lead per person | critical |
+| Business rules | Enrolled without payment; payments for unadmitted applications; paid more than the fee (beyond KES 5 of rounding); unallocated share of collections; campaigns missing spend months; unrecognised campaign text | warning |
+
+Every result is stored in `ops.dq_results` with the observed value, the threshold and
+details. A check that errors (for example a broken query) counts as failed, never as passed.
+
+**How a failure surfaces.** When a critical check fails, or any step raises:
+1. The run fails. The command exits with status 1 and `ops.pipeline_runs.status` becomes
+   `failed`, with the error message. Airflow sees the failed task.
+2. An alert is posted to Slack through the incoming webhook in `SLACK_WEBHOOK_URL`. It names
+   the environment, the run ID, the error and the failed checks. Without a webhook (local,
+   CI) the alert is written to the log instead, so nothing is sent by accident. A broken
+   webhook is logged and never hides the original failure.
+3. The dashboard reads `ops.pipeline_runs` and `ops.dq_results`, so every page shows the last
+   run's status and when the data was last refreshed.
+
+Warnings are recorded and logged, and the run carries on. On the provided data, all 55
+checks pass except one warning: 11 campaigns have no spend reported for some months.
 
 ## Schema
 

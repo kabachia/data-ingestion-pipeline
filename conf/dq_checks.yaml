@@ -1,0 +1,157 @@
+# Data-quality checks, run after every load (moringa-pipeline check, or as part of `run`).
+#
+# Each check measures one number (observed) and passes when observed <= max (default 0).
+#   severity: critical   a failure fails the pipeline run and sends an alert
+#   severity: warning    a failure is recorded and logged; the run carries on
+# Every result is stored in ops.dq_results, which the dashboard reads.
+#
+# Types:
+#   not_null         rows where `column` is null
+#   unique           key values (of `columns`) that appear more than once
+#   relationship     non-null `column` values with no matching `field` in `to`
+#   accepted_values  non-null `column` values not in `values`
+#   row_count_match  raw rows - (staging + rejects), plus staging current rows - warehouse rows
+#   reject_rate      share of a source's raw rows that were rejected (use max as a ratio)
+#   freshness        days between the newest `column` value and as_of_date
+#   sql              any query returning a number as `observed`; may use :as_of_date
+
+checks:
+  # --- keys: not null and unique ------------------------------------------------------
+  - {type: not_null, table: dw.fct_lead, column: lead_id}
+  - {type: unique, table: dw.fct_lead, columns: [lead_id]}
+  - {type: not_null, table: dw.fct_application, column: application_id}
+  - {type: unique, table: dw.fct_application, columns: [application_id]}
+  - {type: not_null, table: dw.fct_payment, column: transaction_id}
+  - {type: unique, table: dw.fct_payment, columns: [transaction_id]}
+  - {type: unique, table: dw.fct_campaign_spend, columns: [campaign_key, month_start]}
+  - {type: unique, table: dw.dim_person, columns: [identity_key]}
+  - {type: unique, table: dw.dim_campaign, columns: [campaign_code]}
+  - {type: unique, table: dw.dim_intake, columns: [intake_code]}
+  - {type: unique, table: dw.dim_program, columns: [program_lineage, valid_from]}
+  - {type: not_null, table: dw.fct_payment, column: amount_kes}
+  - {type: not_null, table: dw.fct_campaign_spend, column: spend_kes}
+
+  # --- referential integrity between facts and dimensions -----------------------------
+  - {type: relationship, table: dw.fct_lead, column: person_key, to: dw.dim_person, field: person_key}
+  - {type: relationship, table: dw.fct_lead, column: program_key, to: dw.dim_program, field: program_key}
+  - {type: relationship, table: dw.fct_lead, column: campaign_key, to: dw.dim_campaign, field: campaign_key}
+  - {type: relationship, table: dw.fct_lead, column: intake_key, to: dw.dim_intake, field: intake_key}
+  - {type: relationship, table: dw.fct_lead, column: created_date_key, to: dw.dim_date, field: date_key}
+  - {type: relationship, table: dw.fct_application, column: person_key, to: dw.dim_person, field: person_key}
+  - {type: relationship, table: dw.fct_application, column: program_key, to: dw.dim_program, field: program_key}
+  - {type: relationship, table: dw.fct_application, column: intake_key, to: dw.dim_intake, field: intake_key}
+  - {type: relationship, table: dw.fct_application, column: applied_date_key, to: dw.dim_date, field: date_key}
+  - {type: relationship, table: dw.fct_payment, column: person_key, to: dw.dim_person, field: person_key}
+  - {type: relationship, table: dw.fct_payment, column: intake_key, to: dw.dim_intake, field: intake_key}
+  - {type: relationship, table: dw.fct_payment, column: payment_date_key, to: dw.dim_date, field: date_key}
+  - {type: relationship, table: dw.fct_campaign_spend, column: campaign_key, to: dw.dim_campaign, field: campaign_key}
+
+  # --- accepted values ----------------------------------------------------------------
+  - type: accepted_values
+    table: dw.fct_application
+    column: status
+    values: [applied, admitted, enrolled, rejected, withdrawn]
+  - {type: accepted_values, table: dw.fct_payment, column: payment_type, values: [payment, refund]}
+  - {type: accepted_values, table: dw.fct_payment, column: currency_original, values: [KES, USD]}
+  - type: accepted_values
+    table: dw.dim_campaign
+    column: channel
+    values: [Facebook, Google Ads, Instagram, LinkedIn, TikTok, Organic, Referral, WhatsApp, Events]
+
+  # --- row-count reconciliation, source to warehouse ----------------------------------
+  - {type: row_count_match, source: program_fees, table: dw.dim_program}
+  - {type: row_count_match, source: intakes, table: dw.dim_intake}
+  - {type: row_count_match, source: leads, table: dw.fct_lead}
+  - {type: row_count_match, source: applications, table: dw.fct_application}
+  - {type: row_count_match, source: payments, table: dw.fct_payment}
+  - {type: row_count_match, source: campaigns, table: dw.fct_campaign_spend}
+  # Rejected rows are quarantined, not lost, so a few percent is a warning to review. Half
+  # of a source rejected usually means the source changed format: that stops the run.
+  - {type: reject_rate, source: leads, max: 0.05, severity: warning}
+  - {type: reject_rate, source: applications, max: 0.05, severity: warning}
+  - {type: reject_rate, source: payments, max: 0.05, severity: warning}
+  - {type: reject_rate, source: campaigns, max: 0.05, severity: warning}
+  - {type: reject_rate, name: "reject_rate_critical:leads", source: leads, max: 0.5}
+  - {type: reject_rate, name: "reject_rate_critical:applications", source: applications, max: 0.5}
+  - {type: reject_rate, name: "reject_rate_critical:payments", source: payments, max: 0.5}
+  - {type: reject_rate, name: "reject_rate_critical:campaigns", source: campaigns, max: 0.5}
+
+  # --- freshness: the newest record compared with the business "today" ---------------
+  - {type: freshness, table: dw.fct_lead, column: created_date, max: 7}
+  - {type: freshness, table: dw.fct_payment, column: payment_date, max: 7}
+  # Spend is monthly, so a month and a half is still fresh.
+  - {type: freshness, table: dw.fct_campaign_spend, column: month_start, max: 45}
+
+  # --- business rules -----------------------------------------------------------------
+  - name: no_future_dates_in_facts
+    type: sql
+    description: Facts dated after the business "today"; cleaning should have quarantined them.
+    sql: >
+      select (select count(*) from dw.fct_lead where created_date > :as_of_date)
+           + (select count(*) from dw.fct_application where applied_date > :as_of_date
+                                                          or decision_date > :as_of_date)
+           + (select count(*) from dw.fct_payment where payment_date > :as_of_date) as observed
+  - name: one_primary_lead_per_person
+    type: sql
+    description: Every person with leads has exactly one primary lead.
+    sql: >
+      select count(*) as observed from (
+        select person_key from dw.fct_lead group by person_key
+        having count(*) filter (where is_primary) <> 1) people
+
+  - name: enrolled_without_payment
+    type: sql
+    severity: warning
+    description: Enrolled means admitted and paid (README_data.md).
+    sql: >
+      select count(*) as observed from dw.fct_application a
+      where a.status = 'enrolled'
+        and not exists (select 1 from dw.fct_payment p
+                        where p.application_id = a.application_id and p.payment_type = 'payment')
+  - name: payment_for_unadmitted_application
+    type: sql
+    severity: warning
+    description: Money received for an application that was never admitted.
+    sql: >
+      select count(distinct p.application_id) as observed from dw.fct_payment p
+      join dw.fct_application a using (application_id)
+      where not a.is_admitted
+  - name: paid_more_than_fee
+    type: sql
+    severity: warning
+    description: >
+      Net payments above the program fee. A few shillings over is rounding from converting
+      USD at a fixed rate, so up to KES 5 is tolerated.
+    sql: >
+      select count(*) as observed from (
+        select a.application_id from dw.fct_application a
+        join dw.dim_program pr using (program_key)
+        join dw.fct_payment p using (application_id)
+        group by a.application_id, pr.fee_kes
+        having sum(p.amount_kes) > pr.fee_kes + 5) over_paid
+  - name: unallocated_payment_share
+    type: sql
+    severity: warning
+    max: 0.05
+    description: Share of net collections that cannot be tied to an intake (no known application).
+    sql: >
+      select coalesce(sum(amount_kes) filter (where intake_key is null) / nullif(sum(amount_kes), 0), 0)
+             as observed,
+             count(*) filter (where intake_key is null) as payments,
+             sum(amount_kes) filter (where intake_key is null) as amount_kes
+      from dw.fct_payment
+  - name: campaign_months_missing_spend
+    type: sql
+    severity: warning
+    description: >
+      Campaigns with no spend row for some months of the spend sheet. Missing months are
+      unknown, not zero, so cost per lead for those months is understated.
+    sql: >
+      select count(*) as observed from (
+        select campaign_key from dw.fct_campaign_spend group by campaign_key
+        having count(*) < (select count(distinct month_start) from dw.fct_campaign_spend)) gaps
+  - name: lead_campaign_text_not_recognised
+    type: sql
+    severity: warning
+    description: Lead campaign names matching no known format; their channel comes from source.
+    sql: select count(*) as observed from staging.current_leads where campaign_unmatched

@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: str = "json"  # "json" for machines, "console" for people
 
+    # Alerts: a Slack incoming webhook. Unset means alerts are only logged (a stub).
+    slack_webhook_url: SecretStr | None = None
+    alert_environment: str = "local"  # shown in alerts, e.g. dev, staging, production
+
     def warehouse_url(self) -> URL:
         """SQLAlchemy URL for the warehouse. ``URL.create`` escapes special characters."""
         return URL.create(
@@ -92,6 +96,7 @@ class PipelineConfig(BaseModel):
     # Relative paths are resolved against the folder holding pipeline.yaml.
     mappings_file: Path = Path("mappings.yaml")
     fx_rates_file: Path = Path("fx_rates.csv")
+    dq_checks_file: Path = Path("dq_checks.yaml")
 
     @field_validator("sources", "reference")
     @classmethod
@@ -119,5 +124,6 @@ def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
         update={
             "mappings_file": base / config.mappings_file,
             "fx_rates_file": base / config.fx_rates_file,
+            "dq_checks_file": base / config.dq_checks_file,
         }
     )

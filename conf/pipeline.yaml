@@ -14,6 +14,8 @@ as_of_date: 2026-11-20
 # Business mappings for the cleaning rules, and exchange rates to KES (relative to this file).
 mappings_file: mappings.yaml
 fx_rates_file: fx_rates.csv
+# Data-quality checks run after every load.
+dq_checks_file: dq_checks.yaml
 
 # Source extracts.
 sources:

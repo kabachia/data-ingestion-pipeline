@@ -8,11 +8,13 @@ import sys
 
 from sqlalchemy import text
 
+from moringa_pipeline.alerts import send_alert
 from moringa_pipeline.db import get_engine
 from moringa_pipeline.extract import extract
 from moringa_pipeline.load import load
 from moringa_pipeline.logging_setup import configure_logging, new_run_id
 from moringa_pipeline.migrations import migrate
+from moringa_pipeline.quality import DataQualityError, run_checks
 from moringa_pipeline.runs import ensure_open, pipeline_run
 from moringa_pipeline.settings import get_settings, load_pipeline_config
 from moringa_pipeline.transform import transform
@@ -59,15 +61,18 @@ def _run_step(args: argparse.Namespace, name: str, step) -> int:
     """
     config = load_pipeline_config()
     engine = get_engine()
+    run_id = args.run_id
     try:
-        if args.run_id:
-            ensure_open(engine, args.run_id)
-            step(engine, args.run_id, config)
+        if run_id:
+            ensure_open(engine, run_id)
+            step(engine, run_id, config)
         else:
             with pipeline_run(engine, config.as_of_date) as run_id:
                 step(engine, run_id, config)
-    except Exception:
+    except Exception as exc:
         log.exception(f"{name} failed")
+        failed_checks = exc.failed if isinstance(exc, DataQualityError) else None
+        send_alert(f"Moringa pipeline: {name} failed", run_id, str(exc), failed_checks)
         return 1
     return 0
 
@@ -92,14 +97,20 @@ def cmd_load(args: argparse.Namespace) -> int:
     return _run_step(args, "load", load)
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    """Run the data-quality checks; a failed critical check fails the run and alerts."""
+    return _run_step(args, "check", run_checks)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    """Extract, transform and load as one run."""
+    """Extract, transform, load and check as one run."""
     data_dir = get_settings().data_dir
 
     def all_steps(engine, run_id, config):
         extract(engine, run_id, config, data_dir)
         transform(engine, run_id, config, full_refresh=args.full_refresh)
         load(engine, run_id, config)
+        run_checks(engine, run_id, config)
 
     return _run_step(args, "run", all_steps)
 
@@ -133,7 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_load.add_argument("--run-id", help="add to an open run instead of starting one")
     p_load.set_defaults(func=cmd_load)
 
-    p_run = sub.add_parser("run", help="extract, transform and load as one run")
+    p_check = sub.add_parser("check", help="run the data-quality checks")
+    p_check.add_argument("--run-id", help="add to an open run instead of starting one")
+    p_check.set_defaults(func=cmd_check)
+
+    p_run = sub.add_parser("run", help="extract, transform, load and check as one run")
     p_run.add_argument("--run-id", help="add to an open run instead of starting one")
     p_run.add_argument(
         "--full-refresh", action="store_true", help="re-transform every batch, not only new ones"
