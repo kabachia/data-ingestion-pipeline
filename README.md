@@ -4,8 +4,8 @@ Moringa admissions funnel and revenue pipeline: messy source CSVs → raw and st
 layers → a star-schema warehouse in Postgres → a Dash dashboard served from Flask,
 orchestrated by Airflow.
 
-> Work in progress. Sections for architecture, orchestration, release and rollback, and
-> known limitations are added as each part is built.
+> Work in progress. Sections for architecture, release and rollback, and known limitations
+> are added as each part is built.
 
 ## Repository layout
 
@@ -20,8 +20,8 @@ orchestrated by Airflow.
 | `conf/fx_rates.csv` | Exchange rates to KES |
 | `candidate_data/` | Source extracts and reference tables provided for the assessment |
 | `tests/` | pytest suite; `tests/fixtures/small/` is a hand-made dataset with known answers |
-| `airflow/` | Airflow DAGs, plugins and config mounted into the Airflow containers |
-| `docker/` | Container setup files (Postgres init script) |
+| `airflow/dags/` | The Airflow DAG (`moringa_pipeline.py`) |
+| `docker/` | Postgres init script; Airflow image with the pipeline installed |
 | `docker-compose.yml` | Postgres and Airflow for local development |
 
 ## Development setup
@@ -222,6 +222,76 @@ uv run moringa-pipeline query q1        # or q1_funnel; --limit N rows (default 
 
 Each query has an integration test with answers worked out by hand from the small fixture
 (`tests/integration/test_queries.py`).
+
+## Orchestration
+
+**Choice: Airflow.** The DAG [`airflow/dags/moringa_pipeline.py`](airflow/dags/moringa_pipeline.py)
+runs every Monday at 06:00 Nairobi time, replacing the Monday rebuild the BI Analyst does by
+hand. Airflow was chosen over cron because it gives per-step retries, a history of every
+run and task with its logs, and built-in backfills, all of which cron would need custom
+work for. Prefect and Dagster would also do the job, but Airflow is the most common choice
+in teams like Moringa's and was already in the local stack.
+
+```
+migrate → start_run → extract → transform → load → check → finish_success
+                    (any of these fails for good) ──────────→ finish_failed
+```
+
+- **One task per pipeline step.** Each task runs a `moringa-pipeline` command from the
+  pipeline's own virtual environment inside the Airflow image (`/opt/pipeline/.venv`, built by
+  [`docker/airflow/Dockerfile`](docker/airflow/Dockerfile)). Airflow and the pipeline pin
+  different library versions, so keeping them apart means neither can break the other, and
+  each task is the same command you can run by hand.
+- **One run ID.** The Airflow run ID is the pipeline run ID, so `ops.pipeline_runs`,
+  `ops.step_metrics`, `ops.rejects` and `ops.dq_results` line up with the DAG run in the UI.
+- **Retry policy.** Each step retries twice, 5 and then 10 minutes apart (exponential
+  backoff, capped at 30 minutes), with a 30-minute timeout per attempt. This covers transient
+  failures such as the database restarting. Every step is idempotent, so a retry is always
+  safe. `check` never retries: a failed data-quality check is a data problem, and a rerun
+  would give the same answer. `max_active_runs=1` stops two runs writing the same tables, and
+  `catchup=False` skips missed Mondays, because one run of full extracts brings everything up
+  to date.
+
+**How a failure surfaces.** A failing step records its error on the run, which stays open
+so Airflow can retry the step, and it does not alert yet. Once the step has failed for good,
+`finish_failed` (trigger rule `one_failed`) does three things:
+1. Marks the run `failed` in `ops.pipeline_runs`, with the error. The dashboard reads this
+   table.
+2. Sends **one** Slack alert with the run ID, the error and any failed critical checks: one
+   message per failed run, not one per retry.
+3. Leaves the DAG run itself marked failed in Airflow.
+
+This was tested by injecting a warehouse row with no source record. `check` failed on
+`row_count_match:leads`, the run was marked failed, and the alert read:
+
+> 🚨 **Moringa pipeline run failed** (local) — Run: `manual__2026-11-30T18:35:03…` —
+> Error: check: DataQualityError: 1 critical data-quality check(s) failed:
+> row_count_match:leads (observed 1.0, max 0)
+
+**Running it.**
+
+```bash
+docker compose build && docker compose up airflow-init && docker compose up -d
+# UI: http://localhost:8080 (airflow / airflow). The DAG starts paused: unpause it, or
+docker compose run --rm airflow-cli airflow dags test moringa_admissions_pipeline
+```
+
+**Backfilling 12 months of history safely.**
+1. **Rehearse.** Take a database snapshot first, and run the backfill in staging before
+   production. Pause the weekly schedule so no regular run interleaves.
+2. **Land oldest first.** Put the monthly history extracts in the data folder (e.g.
+   `leads_2025-12.csv` … `leads_2026-11.csv`) and land them in date order. Each file becomes
+   its own batch, and `staging.current_*` lets the newest batch win, so landing order must
+   match history order. Rows that repeat across months simply update in place, because loads
+   upsert on natural keys and are idempotent.
+3. **One month per run.** Run the steps once per month, with `AS_OF_DATE` set to that month's
+   end, so the future-date and freshness checks judge each month against its own "today".
+4. **Gate on the checks.** Do not move to the next month until a month's run passes, and
+   compare its row counts with the source system's monthly totals.
+
+If a month fails, fix the source and rerun that month. Nothing before it needs to be
+redone. Re-transforming after a cleaning-rule change is
+`moringa-pipeline transform --full-refresh` followed by `load`.
 
 ## Schema
 

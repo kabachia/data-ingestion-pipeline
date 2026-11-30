@@ -248,3 +248,26 @@ def run_checks(engine: Engine, run_id: str, config: PipelineConfig) -> list[Chec
     if critical:
         raise DataQualityError(critical)
     return results
+
+
+def failed_run_details(engine: Engine, run_id: str) -> tuple[str, list[CheckResult]]:
+    """The error recorded on a run and its broken critical checks, for the alert."""
+    with engine.connect() as conn:
+        error = conn.execute(
+            text("select error_message from ops.pipeline_runs where run_id = :r"), {"r": run_id}
+        ).scalar_one_or_none()
+        rows = conn.execute(
+            text(
+                "select check_name, severity, status, observed_value, threshold from "
+                "ops.dq_results where run_id = :r and severity = 'critical' and status <> 'pass' "
+                "order by check_name"
+            ),
+            {"r": run_id},
+        ).all()
+    checks = [
+        CheckResult(r.check_name, r.severity, r.status,
+                    None if r.observed_value is None else float(r.observed_value),
+                    float(r.threshold))
+        for r in rows
+    ]  # fmt: skip
+    return error or "no error recorded; see the orchestrator's task logs", checks

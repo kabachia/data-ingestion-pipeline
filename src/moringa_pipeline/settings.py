@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path("candidate_data")
     pipeline_config: Path = Path("conf/pipeline.yaml")
 
+    # Overrides as_of_date from pipeline.yaml, e.g. one month at a time during a backfill.
+    as_of_date: date | None = None
+
     log_level: str = "INFO"
     log_format: str = "json"  # "json" for machines, "console" for people
 
@@ -126,8 +129,10 @@ def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
     with open(path, encoding="utf-8") as fh:
         config = PipelineConfig.model_validate(yaml.safe_load(fh))
     base = Path(path).parent
+    as_of_override = get_settings().as_of_date
     return config.model_copy(
         update={
+            "as_of_date": as_of_override or config.as_of_date,
             "mappings_file": base / config.mappings_file,
             "fx_rates_file": base / config.fx_rates_file,
             "dq_checks_file": base / config.dq_checks_file,

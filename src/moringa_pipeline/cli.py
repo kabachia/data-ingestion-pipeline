@@ -13,11 +13,11 @@ from moringa_pipeline.alerts import send_alert
 from moringa_pipeline.db import get_engine
 from moringa_pipeline.extract import extract
 from moringa_pipeline.load import load
-from moringa_pipeline.logging_setup import configure_logging, new_run_id
+from moringa_pipeline.logging_setup import configure_logging, new_run_id, set_run_id
 from moringa_pipeline.migrations import migrate
-from moringa_pipeline.quality import DataQualityError, run_checks
+from moringa_pipeline.quality import DataQualityError, failed_run_details, run_checks
 from moringa_pipeline.queries import available, run_query
-from moringa_pipeline.runs import ensure_open, pipeline_run
+from moringa_pipeline.runs import ensure_open, finish_run, open_run, pipeline_run, record_error
 from moringa_pipeline.settings import get_settings, load_pipeline_config
 from moringa_pipeline.transform import transform
 
@@ -57,9 +57,10 @@ def cmd_migrate(_: argparse.Namespace) -> int:
 def _run_step(args: argparse.Namespace, name: str, step) -> int:
     """Run one pipeline step.
 
-    Without --run-id the command is a whole run: it opens one, and marks it success or
-    failed. With --run-id it is one step of a run an orchestrator opened; it then leaves
-    the run open, so a retry of the step can reuse it, and the orchestrator closes it.
+    Without --run-id the command is a whole run: it opens one, marks it success or failed,
+    and alerts on failure. With --run-id it is one step of a run an orchestrator opened: a
+    failure is noted on the run, which stays open so the orchestrator can retry the step,
+    and the orchestrator's finish-run step alerts once, after the last retry.
     """
     config = load_pipeline_config()
     engine = get_engine()
@@ -73,9 +74,41 @@ def _run_step(args: argparse.Namespace, name: str, step) -> int:
                 step(engine, run_id, config)
     except Exception as exc:
         log.exception(f"{name} failed")
-        failed_checks = exc.failed if isinstance(exc, DataQualityError) else None
-        send_alert(f"Moringa pipeline: {name} failed", run_id, str(exc), failed_checks)
+        if args.run_id:
+            record_error(engine, args.run_id, f"{name}: {type(exc).__name__}: {exc}")
+        else:
+            failed_checks = exc.failed if isinstance(exc, DataQualityError) else None
+            send_alert(f"Moringa pipeline: {name} failed", run_id, str(exc), failed_checks)
         return 1
+    return 0
+
+
+def cmd_start_run(args: argparse.Namespace) -> int:
+    """Open a run whose ID the orchestrator chose (idempotent)."""
+    config = load_pipeline_config()
+    open_run(get_engine(), args.run_id, config.as_of_date, args.orchestrator_run_id or args.run_id)
+    return 0
+
+
+def cmd_finish_run(args: argparse.Namespace) -> int:
+    """Close an orchestrated run; a failed run sends the alert."""
+    config = load_pipeline_config()
+    engine = get_engine()
+    if args.status == "failed":
+        # A step that never started leaves no run row: create it so the failure is recorded.
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into ops.pipeline_runs (run_id, orchestrator_run_id, as_of_date) "
+                    "values (:r, :r, :d) on conflict (run_id) do nothing"
+                ),
+                {"r": args.run_id, "d": config.as_of_date},
+            )
+    set_run_id(args.run_id)
+    finish_run(engine, args.run_id, args.status, args.error)
+    if args.status == "failed":
+        error, failed_checks = failed_run_details(engine, args.run_id)
+        send_alert("Moringa pipeline run failed", args.run_id, error, failed_checks)
     return 0
 
 
@@ -141,6 +174,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("migrate", help="create or upgrade the warehouse schema").set_defaults(
         func=cmd_migrate
     )
+    p_start = sub.add_parser("start-run", help="open a run with an orchestrator's ID")
+    p_start.add_argument("--run-id", required=True)
+    p_start.add_argument("--orchestrator-run-id", help="defaults to --run-id")
+    p_start.set_defaults(func=cmd_start_run)
+
+    p_finish = sub.add_parser("finish-run", help="close an orchestrated run (failed: alert)")
+    p_finish.add_argument("--run-id", required=True)
+    p_finish.add_argument("--status", required=True, choices=["success", "failed"])
+    p_finish.add_argument("--error", help="error to record (default: the one a step noted)")
+    p_finish.set_defaults(func=cmd_finish_run)
+
     p_extract = sub.add_parser("extract", help="land new source files in the raw schema")
     p_extract.add_argument("--run-id", help="add to an open run instead of starting one")
     p_extract.add_argument(

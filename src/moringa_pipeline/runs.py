@@ -49,11 +49,14 @@ def start_run(
 
 
 def finish_run(engine: Engine, run_id: str, status: str, error: str | None = None) -> None:
+    """Close a run. Without a new error, a failed run keeps the error a step recorded."""
     with engine.begin() as conn:
         conn.execute(
             text(
                 "update ops.pipeline_runs "
-                "set status = :status, finished_at = now(), error_message = :error "
+                "set status = :status, finished_at = now(), "
+                "error_message = case when :status = 'success' then null "
+                "                     else coalesce(:error, error_message) end "
                 "where run_id = :run_id"
             ),
             {"status": status, "error": error and error[:_MAX_ERROR_LENGTH], "run_id": run_id},
@@ -63,6 +66,37 @@ def finish_run(engine: Engine, run_id: str, status: str, error: str | None = Non
         "run finished",
         extra={"status": status},
     )
+
+
+def open_run(
+    engine: Engine, run_id: str, as_of_date: date, orchestrator_run_id: str | None = None
+) -> None:
+    """Open a run with an ID chosen by the orchestrator. Safe to repeat.
+
+    A retried start task finds its run already open and carries on. A run cleared and
+    started again in the orchestrator reopens its row, so its history stays in one place.
+    """
+    set_run_id(run_id)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "insert into ops.pipeline_runs (run_id, orchestrator_run_id, as_of_date) "
+                "values (:run_id, :orch, :as_of) "
+                "on conflict (run_id) do update set status = 'running', finished_at = null, "
+                "error_message = null, as_of_date = excluded.as_of_date"
+            ),
+            {"run_id": run_id, "orch": orchestrator_run_id, "as_of": as_of_date},
+        )
+    log.info("run opened", extra={"as_of_date": as_of_date.isoformat()})
+
+
+def record_error(engine: Engine, run_id: str, error: str) -> None:
+    """Note a step's error on a run that stays open (its orchestrator may retry the step)."""
+    with engine.begin() as conn:
+        conn.execute(
+            text("update ops.pipeline_runs set error_message = :error where run_id = :run_id"),
+            {"error": error[:_MAX_ERROR_LENGTH], "run_id": run_id},
+        )
 
 
 def ensure_open(engine: Engine, run_id: str) -> None:

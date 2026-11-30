@@ -3,6 +3,7 @@
 #
 # Usage:
 #   cp .env.example .env          # then edit values (set AIRFLOW_UID=$(id -u) on Linux/WSL)
+#   docker compose build
 #   docker compose up airflow-init
 #   docker compose up -d
 #   Airflow UI:  http://localhost:8080   (login from .env, default airflow / airflow)
@@ -10,7 +11,11 @@
 
 x-airflow-common:
   &airflow-common
-  image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:3.4.0}
+  # Airflow 3.4.0 with the pipeline installed in /opt/pipeline/.venv (docker/airflow/Dockerfile).
+  build:
+    context: .
+    dockerfile: docker/airflow/Dockerfile
+  image: ${AIRFLOW_IMAGE_NAME:-moringa-airflow:local}
   environment:
     &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -24,8 +29,17 @@ x-airflow-common:
     AIRFLOW__API_AUTH__JWT_ISSUER: ${AIRFLOW__API_AUTH__JWT_ISSUER:-airflow}
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
     AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
-    # Connection to the warehouse database, usable in DAGs as conn_id "warehouse_db"
-    AIRFLOW_CONN_WAREHOUSE_DB: postgresql://${WAREHOUSE_USER:-warehouse}:${WAREHOUSE_PASSWORD:-warehouse}@postgres:5432/${WAREHOUSE_DB:-warehouse}
+    # Settings for the pipeline commands the DAG runs (see .env.example).
+    WAREHOUSE_HOST: postgres
+    WAREHOUSE_PORT: "5432"
+    WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+    WAREHOUSE_USER: ${WAREHOUSE_USER:-warehouse}
+    WAREHOUSE_PASSWORD: ${WAREHOUSE_PASSWORD:-warehouse}
+    DATA_DIR: /opt/airflow/data/candidate_data
+    PIPELINE_CONFIG: /opt/pipeline/conf/pipeline.yaml
+    LOG_FORMAT: json
+    SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+    ALERT_ENVIRONMENT: ${ALERT_ENVIRONMENT:-local}
     # Quick-check only; build a custom image for anything lasting
     _PIP_ADDITIONAL_REQUIREMENTS: ${_PIP_ADDITIONAL_REQUIREMENTS:-}
   volumes:
@@ -34,6 +48,9 @@ x-airflow-common:
     - ./airflow/config:/opt/airflow/config
     - ./airflow/plugins:/opt/airflow/plugins
     - ./candidate_data:/opt/airflow/data/candidate_data:ro
+    # Business config (sources, mappings, FX rates, checks) is read at run time, so editing
+    # it does not need an image rebuild.
+    - ./conf:/opt/pipeline/conf:ro
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
     &airflow-common-depends-on
