@@ -1,0 +1,124 @@
+/* Moringa BI dashboard. Colours are tokens, with dark values chosen separately
+   (not inverted). The OS setting picks the theme; the header button overrides it. */
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --text: #191919;
+  --text-secondary: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --accent: #257de0;
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --text: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    --accent: #338ced;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #191919;
+  --text: #efefef;
+  --text-secondary: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.10);
+  --accent: #338ced;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.app { max-width: 1280px; margin: 0 auto; padding: 0 16px 48px; }
+.muted { color: var(--text-secondary); }
+a { color: var(--accent); }
+
+.topbar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between;
+  align-items: center; padding: 16px 0 8px; }
+.topbar h1 { font-size: 20px; margin: 0 0 6px; font-weight: 600; }
+.nav { display: flex; flex-wrap: wrap; gap: 4px; }
+.nav-link { color: var(--text-secondary); text-decoration: none; padding: 6px 10px;
+  border-radius: 6px; }
+.nav-link:hover { background: var(--border); color: var(--text); }
+.nav-link.active { color: var(--text); background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+.user { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ghost { background: none; border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; text-decoration: none; }
+.ghost:hover { background: var(--border); }
+
+.status { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 12px; margin: 4px 0 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-secondary); }
+.status strong { color: var(--text); font-weight: 600; }
+.badge { display: inline-grid; place-items: center; width: 16px; height: 16px;
+  border-radius: 50%; font-size: 11px; font-weight: 700; color: #ffffff; }
+.badge.good { background: var(--good); }
+.badge.critical { background: var(--critical); }
+.badge.warning { background: var(--warning); color: #0b0b0b; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 16px; }
+.filter { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.filter.wide { flex: 1 1 220px; }
+.filter label { font-size: 12px; color: var(--text-secondary); }
+
+.page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.page > .tiles, .page > .note, .page > .empty, .card.wide { grid-column: 1 / -1; }
+@media (max-width: 860px) { .page { grid-template-columns: minmax(0, 1fr); } }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 12px 14px; }
+.tile-label { color: var(--text-secondary); font-size: 13px; }
+.tile-value { font-size: 26px; font-weight: 600; margin-top: 2px; }
+.tile-note { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 14px 16px 10px; min-width: 0; }
+.card h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.subtitle { color: var(--text-secondary); margin: 2px 0 6px; font-size: 13px; }
+.note { color: var(--text-secondary); margin: 0; font-size: 13px; }
+.table-view { margin-top: 6px; }
+.chart-controls { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 4px 0 2px;
+  color: var(--text-secondary); font-size: 13px; }
+.chart-controls label { margin-right: 12px; cursor: pointer; }
+.table-view summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; padding: 4px 0; }
+
+.empty { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 32px; text-align: center; }
+.empty-title { font-weight: 600; margin: 0 0 4px; }
+
+/* Third-party controls follow the theme. */
+.Select-control, .Select-menu-outer, .DateInput_input, .DateRangePickerInput {
+  background: var(--surface) !important; color: var(--text) !important;
+  border-color: var(--axis) !important; }
+.Select-value-label, .Select-placeholder, .DateInput_input { color: var(--text) !important; }
+
+.login { max-width: 360px; margin: 12vh auto; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 24px; }
+.login h1 { font-size: 18px; margin: 0 0 16px; }
+.login label { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 10px; }
+.login input { width: 100%; padding: 8px; border: 1px solid var(--axis); border-radius: 6px;
+  background: var(--surface); color: var(--text); font: inherit; }
+.login button { margin-top: 16px; width: 100%; padding: 8px; border: none; border-radius: 6px;
+  background: var(--accent); color: #ffffff; font: inherit; font-weight: 600; cursor: pointer; }
+.login .error { color: var(--critical); margin: 10px 0 0; }

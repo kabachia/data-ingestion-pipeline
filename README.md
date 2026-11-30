@@ -12,12 +12,14 @@ orchestrated by Airflow.
 | Path | Contents |
 | --- | --- |
 | `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, transform, CLI |
+| `src/moringa_bi/` | The Flask + Dash dashboard: data-access layer, pages, charts, sign-in |
 | `src/moringa_pipeline/transform/` | Cleaning rules: value normalisers, mappings, FX, one function per source |
 | `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
 | `src/moringa_pipeline/sql/load/` | Warehouse load: one upsert per dimension and fact, then the mart refresh |
 | `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
 | `conf/mappings.yaml` | Program, channel and campaign aliases used by the cleaning rules |
 | `conf/fx_rates.csv` | Exchange rates to KES |
+| `conf/dashboard_users.yaml` | Dashboard accounts, roles and SSO group mapping (no passwords) |
 | `candidate_data/` | Source extracts and reference tables provided for the assessment |
 | `tests/` | pytest suite; `tests/fixtures/small/` is a hand-made dataset with known answers |
 | `airflow/dags/` | The Airflow DAG (`moringa_pipeline.py`) |
@@ -302,6 +304,51 @@ docker compose run --rm airflow-cli airflow dags test moringa_admissions_pipelin
 If a month fails, fix the source and rerun that month. Nothing before it needs to be
 redone. Re-transforming after a cleaning-rule change is
 `moringa-pipeline transform --full-refresh` followed by `load`.
+
+## Dashboard
+
+A Flask app serves the Plotly Dash dashboard at `/dashboard/` (`src/moringa_bi/`).
+
+```bash
+uv run moringa-dashboard          # http://localhost:8050  (production: gunicorn 'moringa_bi.app:create_app()')
+```
+
+| Account (demo passwords in `.env.example`) | Role | Views |
+| --- | --- | --- |
+| `admissions` / `admissions-demo` | admissions | Admissions funnel, Marketing efficiency |
+| `finance` / `finance-demo` | finance | the above, plus Revenue |
+| `admin` / `admin-demo` | admin | all |
+
+- **Views.**
+  - *Admissions funnel:* stage counts and conversion, by program, channel, intake and program.
+  - *Marketing efficiency:* cost per lead and per enrolled student by channel and month,
+    monthly or 3-month rolling.
+  - *Revenue:* expected, collected and outstanding fees by intake, and net collections by
+    month, in KES.
+- **Shared filters** (date range, intake, program) sit in one row above every view, and keep
+  their values when you switch views. The marketing view follows the date range only,
+  because spend is reported per channel and month, and says so on the page.
+- **Data status on every page:** when the data was last refreshed (the last successful
+  pipeline run), the latest run's result, and any failed data checks.
+- **Data-access layer.** All SQL is in `src/moringa_bi/data.py`; callbacks only call it. It
+  reads the pre-aggregated marts and caches results per filter combination. The cache key
+  includes the latest successful run, so a new load shows at once. Every view renders in
+  under 0.7 s at 1M rows without the cache, and about 0.2 s with it.
+- **Usable by non-specialists.** Stat tiles lead each view. Each chart has a "Show the
+  numbers as a table" view. Empty selections explain how to widen them. Data reloads keep
+  the previous charts on screen, dimmed. Light and dark themes follow the computer's
+  setting, with a header button to switch.
+- **Access control.** Users sign in. Roles are in `conf/dashboard_users.yaml`, and passwords
+  come from environment variables, never from Git. The role check runs on the server for
+  every page and data request, so revenue data is never queried for a non-finance user, not
+  merely hidden. **Single sign-on hook:** `DASHBOARD_AUTH_MODE=header` trusts an
+  authenticating proxy (e.g. oauth2-proxy in front of Google Workspace or Microsoft Entra
+  ID) that passes `X-Forwarded-User` and `X-Forwarded-Groups`; `sso_groups` maps the
+  identity provider's groups to roles.
+
+Tests (`tests/integration/test_dashboard.py`) cover sign-in, role enforcement, SSO headers,
+filters, empty states, both themes, and that the dashboard's numbers equal the analytical
+queries'.
 
 ## Schema
 

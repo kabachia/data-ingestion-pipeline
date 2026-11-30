@@ -5,6 +5,10 @@ description = "Admissions funnel and revenue pipeline: source CSVs to a star-sch
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "dash>=2.18",
+    "flask-caching>=2.3",
+    "flask-login>=0.6",
+    "gunicorn>=23",
     "pandas>=2.2",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
@@ -15,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 moringa-pipeline = "moringa_pipeline.cli:main"
+moringa-dashboard = "moringa_bi.app:main"
 
 [dependency-groups]
 dev = [
@@ -27,7 +32,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/moringa_pipeline"]
+packages = ["src/moringa_pipeline", "src/moringa_bi"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

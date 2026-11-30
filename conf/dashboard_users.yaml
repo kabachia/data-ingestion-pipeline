@@ -1,0 +1,32 @@
+# Dashboard accounts and what each role may see.
+#
+# No passwords here: each account names the environment variable that holds its password
+# (.env.example has demo values; .env is not in Git). An account whose variable is unset
+# cannot log in.
+
+roles:
+  # role: views it may open
+  admissions: [funnel, marketing]
+  finance: [funnel, marketing, revenue]
+  admin: [funnel, marketing, revenue]
+
+users:
+  admissions:
+    name: Admissions team
+    role: admissions
+    password_env: DASHBOARD_ADMISSIONS_PASSWORD
+  finance:
+    name: Finance team
+    role: finance
+    password_env: DASHBOARD_FINANCE_PASSWORD
+  admin:
+    name: Administrator
+    role: admin
+    password_env: DASHBOARD_ADMIN_PASSWORD
+
+# Single sign-on (DASHBOARD_AUTH_MODE=header): the identity provider's group -> role.
+# A user in several groups gets the role listed first here.
+sso_groups:
+  moringa-bi-admins: admin
+  moringa-finance: finance
+  moringa-admissions: admissions
