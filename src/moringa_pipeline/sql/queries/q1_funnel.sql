@@ -14,6 +14,12 @@
 with program_names as (
     select program_lineage, program_name from dw.dim_program where is_current
 ),
+paid_applications as (
+    -- Applications with at least one payment, found in one pass over the payments.
+    select distinct application_id
+    from dw.fct_payment
+    where payment_type = 'payment' and application_id is not null
+),
 stages as (
     -- One row per lead (person) or application, flagged with the stages it reached.
     select l.intake_key, pr.program_lineage,
@@ -23,11 +29,10 @@ stages as (
     where l.is_primary
     union all
     select a.intake_key, pr.program_lineage,
-           0, 1, a.is_admitted::int,
-           (exists (select 1 from dw.fct_payment p
-                    where p.application_id = a.application_id and p.payment_type = 'payment'))::int
+           0, 1, a.is_admitted::int, (p.application_id is not null)::int
     from dw.fct_application a
     join dw.dim_program pr using (program_key)
+    left join paid_applications p using (application_id)
 ),
 funnel as (
     select intake_key,

@@ -1,0 +1,75 @@
+                                                                                                       QUERY PLAN                                                                                                       
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=119361.48..119461.98 rows=40200 width=205) (actual time=2688.133..2688.150 rows=35 loops=1)
+   Sort Key: i.start_date, ((GROUPING(pr.program_lineage) = 1)), (CASE WHEN ((GROUPING(pr.program_lineage) = 1)) THEN '(all programs)'::text ELSE COALESCE(dim_program.program_name, '(not stated)'::text) END)
+   Sort Method: quicksort  Memory: 29kB
+   Buffers: shared hit=2502 read=27662, temp read=1145 written=1145
+   ->  Hash Left Join  (cost=93363.57..112300.71 rows=40200 width=205) (actual time=2687.619..2687.962 rows=35 loops=1)
+         Hash Cond: (pr.program_lineage = dim_program.program_lineage)
+         Buffers: shared hit=2491 read=27662, temp read=1145 written=1145
+         ->  Hash Left Join  (cost=93362.47..109678.57 rows=40200 width=61) (actual time=2687.553..2687.783 rows=35 loops=1)
+               Hash Cond: (l.intake_key = i.intake_key)
+               Buffers: shared hit=2490 read=27662, temp read=1145 written=1145
+               ->  HashAggregate  (cost=93361.31..109167.65 rows=40200 width=51) (actual time=2687.453..2687.670 rows=35 loops=1)
+                     Hash Key: l.intake_key, pr.program_lineage
+                     Hash Key: l.intake_key
+                     Batches: 1  Memory Usage: 817kB
+                     Buffers: shared hit=2489 read=27662, temp read=1145 written=1145
+                     ->  Append  (cost=1.11..75117.31 rows=1216267 width=34) (actual time=68.098..1839.953 rows=1217372 loops=1)
+                           Buffers: shared hit=2489 read=27662, temp read=1145 written=1145
+                           ->  Hash Left Join  (cost=1.11..36672.85 rows=917267 width=34) (actual time=68.096..827.652 rows=918372 loops=1)
+                                 Hash Cond: (l.program_key = pr.program_key)
+                                 Buffers: shared hit=738 read=21486
+                                 ->  Seq Scan on fct_lead l  (cost=0.00..32223.00 rows=917267 width=6) (actual time=68.004..501.013 rows=918372 loops=1)
+                                       Filter: is_primary
+                                       Rows Removed by Filter: 81628
+                                       Buffers: shared hit=737 read=21486
+                                 ->  Hash  (cost=1.05..1.05 rows=5 width=20) (actual time=0.055..0.057 rows=5 loops=1)
+                                       Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                       Buffers: shared hit=1
+                                       ->  Seq Scan on dim_program pr  (cost=0.00..1.05 rows=5 width=20) (actual time=0.036..0.038 rows=5 loops=1)
+                                             Buffers: shared hit=1
+                           ->  Hash Join  (cost=14519.08..32363.12 rows=299000 width=34) (actual time=290.223..840.572 rows=299000 loops=1)
+                                 Hash Cond: (a.program_key = pr_1.program_key)
+                                 Buffers: shared hit=1751 read=6176, temp read=1145 written=1145
+                                 ->  Hash Left Join  (cost=14517.97..29416.86 rows=299000 width=22) (actual time=290.112..733.499 rows=299000 loops=1)
+                                       Hash Cond: (a.application_id = fct_payment.application_id)
+                                       Buffers: shared hit=1750 read=6176, temp read=1145 written=1145
+                                       ->  Seq Scan on fct_application a  (cost=0.00..9944.00 rows=299000 width=22) (actual time=0.163..143.946 rows=299000 loops=1)
+                                             Buffers: shared hit=778 read=6176
+                                       ->  Hash  (cost=12147.28..12147.28 rows=136375 width=15) (actual time=287.979..287.980 rows=157900 loops=1)
+                                             Buckets: 262144  Batches: 2  Memory Usage: 5752kB
+                                             Buffers: shared hit=972, temp written=345
+                                             ->  Unique  (cost=0.42..12147.28 rows=136375 width=15) (actual time=0.132..209.465 rows=157900 loops=1)
+                                                   Buffers: shared hit=972
+                                                   ->  Index Only Scan using ix_fct_payment_application_paid on fct_payment  (cost=0.42..11114.43 rows=413143 width=15) (actual time=0.128..86.985 rows=413100 loops=1)
+                                                         Index Cond: (application_id IS NOT NULL)
+                                                         Heap Fetches: 0
+                                                         Buffers: shared hit=972
+                                 ->  Hash  (cost=1.05..1.05 rows=5 width=20) (actual time=0.061..0.065 rows=5 loops=1)
+                                       Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                       Buffers: shared hit=1
+                                       ->  Seq Scan on dim_program pr_1  (cost=0.00..1.05 rows=5 width=20) (actual time=0.049..0.051 rows=5 loops=1)
+                                             Buffers: shared hit=1
+               ->  Hash  (cost=1.07..1.07 rows=7 width=14) (actual time=0.072..0.072 rows=7 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                     Buffers: shared hit=1
+                     ->  Seq Scan on dim_intake i  (cost=0.00..1.07 rows=7 width=14) (actual time=0.056..0.058 rows=7 loops=1)
+                           Buffers: shared hit=1
+         ->  Hash  (cost=1.05..1.05 rows=4 width=34) (actual time=0.034..0.035 rows=4 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 9kB
+               Buffers: shared hit=1
+               ->  Seq Scan on dim_program  (cost=0.00..1.05 rows=4 width=34) (actual time=0.015..0.016 rows=4 loops=1)
+                     Filter: is_current
+                     Rows Removed by Filter: 1
+                     Buffers: shared hit=1
+ Planning:
+   Buffers: shared hit=659
+ Planning Time: 4.400 ms
+ JIT:
+   Functions: 56
+   Options: Inlining false, Optimization false, Expressions true, Deforming true
+   Timing: Generation 4.481 ms, Inlining 0.000 ms, Optimization 2.189 ms, Emission 66.066 ms, Total 72.736 ms
+ Execution Time: 2730.741 ms
+(71 rows)
+

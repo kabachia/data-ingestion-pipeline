@@ -1,0 +1,37 @@
+                                                                                                       QUERY PLAN                                                                                                       
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=532.80..532.89 rows=35 width=205) (actual time=9.857..9.863 rows=35 loops=1)
+   Sort Key: i.start_date, ((GROUPING(funnel.program_lineage) = 1)), (CASE WHEN ((GROUPING(funnel.program_lineage) = 1)) THEN '(all programs)'::text ELSE COALESCE(dim_program.program_name, '(not stated)'::text) END)
+   Sort Method: quicksort  Memory: 29kB
+   Buffers: shared hit=121
+   ->  Hash Left Join  (cost=389.16..531.90 rows=35 width=205) (actual time=9.540..9.670 rows=35 loops=1)
+         Hash Cond: (funnel.program_lineage = dim_program.program_lineage)
+         Buffers: shared hit=110
+         ->  Hash Left Join  (cost=388.06..528.49 rows=35 width=60) (actual time=9.487..9.512 rows=35 loops=1)
+               Hash Cond: (funnel.intake_key = i.intake_key)
+               Buffers: shared hit=109
+               ->  HashAggregate  (cost=386.90..526.87 rows=35 width=50) (actual time=9.395..9.408 rows=35 loops=1)
+                     Hash Key: funnel.intake_key, funnel.program_lineage
+                     Hash Key: funnel.intake_key
+                     Batches: 1  Memory Usage: 40kB
+                     Buffers: shared hit=108
+                     ->  Seq Scan on funnel  (cost=0.00..219.56 rows=11156 width=33) (actual time=0.021..1.508 rows=11156 loops=1)
+                           Buffers: shared hit=108
+               ->  Hash  (cost=1.07..1.07 rows=7 width=14) (actual time=0.055..0.055 rows=7 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                     Buffers: shared hit=1
+                     ->  Seq Scan on dim_intake i  (cost=0.00..1.07 rows=7 width=14) (actual time=0.030..0.032 rows=7 loops=1)
+                           Buffers: shared hit=1
+         ->  Hash  (cost=1.05..1.05 rows=4 width=34) (actual time=0.015..0.015 rows=4 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 9kB
+               Buffers: shared hit=1
+               ->  Seq Scan on dim_program  (cost=0.00..1.05 rows=4 width=34) (actual time=0.008..0.009 rows=4 loops=1)
+                     Filter: is_current
+                     Rows Removed by Filter: 1
+                     Buffers: shared hit=1
+ Planning:
+   Buffers: shared hit=279
+ Planning Time: 2.325 ms
+ Execution Time: 10.176 ms
+(33 rows)
+

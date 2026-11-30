@@ -14,7 +14,7 @@ orchestrated by Airflow.
 | `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, transform, CLI |
 | `src/moringa_pipeline/transform/` | Cleaning rules: value normalisers, mappings, FX, one function per source |
 | `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
-| `src/moringa_pipeline/sql/load/` | Warehouse load: one upsert per dimension and fact |
+| `src/moringa_pipeline/sql/load/` | Warehouse load: one upsert per dimension and fact, then the mart refresh |
 | `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
 | `conf/mappings.yaml` | Program, channel and campaign aliases used by the cleaning rules |
 | `conf/fx_rates.csv` | Exchange rates to KES |
@@ -74,7 +74,8 @@ upserts on natural keys.
   nothing.
 - The whole load is one transaction. A staging row that cannot find its dimension (for
   example an unknown intake) fails it, and the warehouse is left exactly as it was.
-- The SQL is in `src/moringa_pipeline/sql/load/`, one file per table, run in name order.
+- The SQL is in `src/moringa_pipeline/sql/load/`, one file per table, run in name order. The
+  last file refreshes the dashboard marts (`mart.*`) in the same transaction.
 
 - Without `--run-id` a command is one whole run. With `--run-id <id>` it joins a run opened by
   the orchestrator, and leaves it open so a retried task can reuse it.
@@ -222,6 +223,15 @@ uv run moringa-pipeline query q1        # or q1_funnel; --limit N rows (default 
 
 Each query has an integration test with answers worked out by hand from the small fixture
 (`tests/integration/test_queries.py`).
+
+## Performance
+
+At 1M lead rows (generated with `uv run moringa-pipeline scale-data`), the full pipeline runs
+in about 12 minutes. The slowest query, the funnel, went from an estimated 3–5 hours to 2.8 s through a
+partial index and a query rewrite, and to 10 ms when read from the `mart.funnel` materialised
+view the dashboard uses. Five marts, refreshed inside every load's transaction, keep each
+dashboard view fast. Plans, timings and trade-offs are in
+[docs/performance.md](docs/performance.md).
 
 ## Orchestration
 

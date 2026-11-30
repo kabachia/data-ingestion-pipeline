@@ -60,6 +60,9 @@ x-airflow-common:
 services:
   postgres:
     image: postgres:16
+    # Docker's default 64 MB /dev/shm is too small for parallel queries on the 1M-row data
+    # ("could not resize shared memory segment ... No space left on device").
+    shm_size: 512mb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-airflow}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-airflow}

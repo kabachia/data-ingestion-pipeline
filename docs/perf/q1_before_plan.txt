@@ -1,0 +1,40 @@
+-- q1_funnel BEFORE tuning: plan only (EXPLAIN without ANALYZE), 1M-row database.
+-- Query as it was before tuning (commit 188734b), no index on fct_payment.application_id.
+                                                                                                   QUERY PLAN                                                                                                   
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1731537154.48..1731537254.98 rows=40200 width=205)
+   Sort Key: i.start_date, ((GROUPING(pr.program_lineage) = 1)), (CASE WHEN ((GROUPING(pr.program_lineage) = 1)) THEN '(all programs)'::text ELSE COALESCE(dim_program.program_name, '(not stated)'::text) END)
+   ->  Hash Left Join  (cost=1731505061.82..1731530093.70 rows=40200 width=205)
+         Hash Cond: (pr.program_lineage = dim_program.program_lineage)
+         ->  Hash Left Join  (cost=1731505060.72..1731527471.56 rows=40200 width=61)
+               Hash Cond: (l.intake_key = i.intake_key)
+               ->  GroupAggregate  (cost=1731505059.56..1731526960.64 rows=40200 width=51)
+                     Group Key: l.intake_key, pr.program_lineage
+                     Group Key: l.intake_key
+                     ->  Sort  (cost=1731505059.56..1731508102.15 rows=1217033 width=34)
+                           Sort Key: l.intake_key, pr.program_lineage
+                           ->  Append  (cost=1.11..1731315485.34 rows=1217033 width=34)
+                                 ->  Hash Left Join  (cost=1.11..36676.58 rows=918033 width=34)
+                                       Hash Cond: (l.program_key = pr.program_key)
+                                       ->  Seq Scan on fct_lead l  (cost=0.00..32223.00 rows=918033 width=6)
+                                             Filter: is_primary
+                                       ->  Hash  (cost=1.05..1.05 rows=5 width=20)
+                                             ->  Seq Scan on dim_program pr  (cost=0.00..1.05 rows=5 width=20)
+                                 ->  Hash Join  (cost=1.11..1731272723.60 rows=299000 width=34)
+                                       Hash Cond: (a.program_key = pr_1.program_key)
+                                       ->  Seq Scan on fct_application a  (cost=0.00..9944.00 rows=299000 width=22)
+                                       ->  Hash  (cost=1.05..1.05 rows=5 width=20)
+                                             ->  Seq Scan on dim_program pr_1  (cost=0.00..1.05 rows=5 width=20)
+                                       SubPlan 1
+                                         ->  Seq Scan on fct_payment p  (cost=0.00..17370.50 rows=3 width=0)
+                                               Filter: ((application_id = a.application_id) AND (payment_type = 'payment'::text))
+               ->  Hash  (cost=1.07..1.07 rows=7 width=14)
+                     ->  Seq Scan on dim_intake i  (cost=0.00..1.07 rows=7 width=14)
+         ->  Hash  (cost=1.05..1.05 rows=4 width=34)
+               ->  Seq Scan on dim_program  (cost=0.00..1.05 rows=4 width=34)
+                     Filter: is_current
+ JIT:
+   Functions: 53
+   Options: Inlining true, Optimization true, Expressions true, Deforming true
+(34 rows)
+

@@ -10,6 +10,9 @@ __pycache__/
 dist/
 *.egg-info/
 
+# Generated data (performance tests)
+data/
+
 # Airflow runtime files
 airflow/logs/
 airflow/config/airflow.cfg

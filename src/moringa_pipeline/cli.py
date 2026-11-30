@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import text
@@ -18,6 +19,7 @@ from moringa_pipeline.migrations import migrate
 from moringa_pipeline.quality import DataQualityError, failed_run_details, run_checks
 from moringa_pipeline.queries import available, run_query
 from moringa_pipeline.runs import ensure_open, finish_run, open_run, pipeline_run, record_error
+from moringa_pipeline.scale import scale_extracts
 from moringa_pipeline.settings import get_settings, load_pipeline_config
 from moringa_pipeline.transform import transform
 
@@ -166,6 +168,14 @@ def cmd_query(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scale_data(args: argparse.Namespace) -> int:
+    """Write a multiplied copy of the source extracts for performance tests."""
+    written = scale_extracts(get_settings().data_dir, args.out, args.factor)
+    for source, rows in written.items():
+        log.info("file written", extra={"source": source, "rows": rows, "out": str(args.out)})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moringa-pipeline", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -214,6 +224,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_query.add_argument("name", nargs="?", help="e.g. q1 or q1_funnel; omit to list them")
     p_query.add_argument("--limit", type=int, default=60, help="rows to print (default 60)")
     p_query.set_defaults(func=cmd_query)
+
+    p_scale = sub.add_parser("scale-data", help="write N copies of the extracts (perf tests)")
+    p_scale.add_argument("--factor", type=int, default=50)
+    p_scale.add_argument("--out", type=Path, default=Path("data/scaled"))
+    p_scale.set_defaults(func=cmd_scale_data)
 
     p_run = sub.add_parser("run", help="extract, transform, load and check as one run")
     p_run.add_argument("--run-id", help="add to an open run instead of starting one")
