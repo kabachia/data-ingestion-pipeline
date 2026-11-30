@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 
+import pandas as pd
 from sqlalchemy import text
 
 from moringa_pipeline.alerts import send_alert
@@ -15,6 +16,7 @@ from moringa_pipeline.load import load
 from moringa_pipeline.logging_setup import configure_logging, new_run_id
 from moringa_pipeline.migrations import migrate
 from moringa_pipeline.quality import DataQualityError, run_checks
+from moringa_pipeline.queries import available, run_query
 from moringa_pipeline.runs import ensure_open, pipeline_run
 from moringa_pipeline.settings import get_settings, load_pipeline_config
 from moringa_pipeline.transform import transform
@@ -115,6 +117,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     return _run_step(args, "run", all_steps)
 
 
+def cmd_query(args: argparse.Namespace) -> int:
+    """Print one of the analytical queries' results (read-only; not a pipeline run)."""
+    if not args.name:
+        print("\n".join(available()))
+        return 0
+    try:
+        result = run_query(get_engine(), args.name)
+    except KeyError as exc:
+        print(exc.args[0], file=sys.stderr)
+        return 2
+    with pd.option_context("display.max_rows", args.limit, "display.width", 250,
+                           "display.max_columns", None):  # fmt: skip
+        print(result.to_string(index=False, max_rows=args.limit))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moringa-pipeline", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -147,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check", help="run the data-quality checks")
     p_check.add_argument("--run-id", help="add to an open run instead of starting one")
     p_check.set_defaults(func=cmd_check)
+
+    p_query = sub.add_parser("query", help="print an analytical query's results (q1 ... q5)")
+    p_query.add_argument("name", nargs="?", help="e.g. q1 or q1_funnel; omit to list them")
+    p_query.add_argument("--limit", type=int, default=60, help="rows to print (default 60)")
+    p_query.set_defaults(func=cmd_query)
 
     p_run = sub.add_parser("run", help="extract, transform, load and check as one run")
     p_run.add_argument("--run-id", help="add to an open run instead of starting one")

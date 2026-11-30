@@ -200,6 +200,29 @@ details. A check that errors (for example a broken query) counts as failed, neve
 Warnings are recorded and logged, and the run carries on. On the provided data, all 55
 checks pass except one warning: 11 campaigns have no spend reported for some months.
 
+## Analytical queries
+
+Five queries against the warehouse answer the business questions. They are in
+[`src/moringa_pipeline/sql/queries/`](src/moringa_pipeline/sql/queries/), each with its metric
+definitions in a header comment. They use CTEs throughout, and window functions for the
+rolling cost, the cumulative revenue and the duplicate ranking. Print any of them with:
+
+```bash
+uv run moringa-pipeline query           # list the queries
+uv run moringa-pipeline query q1        # or q1_funnel; --limit N rows (default 60)
+```
+
+| Query | Question | Key definitions |
+| --- | --- | --- |
+| `q1_funnel` | Leads, applications, admitted and paid per intake and program, with step conversion rates | Leads are people (primary lead), by attributed intake. Admitted includes enrolled and withdrawn. Paid means at least one payment; refunds are not payments. A total row per intake via `GROUPING SETS` |
+| `q2_marketing_cost` | Cost per lead and per enrolled student by paid channel and month, with a 3-month rolling figure | Enrolments credited to the month the lead was created. Rolling = 3-month spend ÷ 3-month leads, weighted by volume. Months with incomplete spend are flagged, not treated as zero |
+| `q3_revenue` | Collected revenue against expected fees per intake, in KES, net of refunds | Expected = fees of enrolled students, at the fee valid on the application date. Withdrawn students' retained payments are shown separately. Unallocated payments get their own row |
+| `q4_time_to_convert` | Days from first lead to application to first payment: median and 90th percentile by program | Per person: earliest lead record, first application, first payment. `percentile_cont` for median and p90 |
+| `q5_duplicate_leads` | Duplicate leads by normalised email, keeping the most recently updated | `row_number()` over each email, newest `updated_at` first. Same choice as `fct_lead.is_primary` |
+
+Each query has an integration test with answers worked out by hand from the small fixture
+(`tests/integration/test_queries.py`).
+
 ## Schema
 
 The warehouse schema is a set of numbered SQL migrations in
