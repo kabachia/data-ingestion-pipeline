@@ -4,29 +4,15 @@ Moringa admissions funnel and revenue pipeline: messy source CSVs → raw and st
 layers → a star-schema warehouse in Postgres → a Dash dashboard served from Flask,
 orchestrated by Airflow.
 
-> Work in progress. Sections for architecture, decisions and known limitations are added
-> in the last step.
-
-## Repository layout
-
-| Path | Contents |
+| Document | For |
 | --- | --- |
-| `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, transform, CLI |
-| `src/moringa_bi/` | The Flask + Dash dashboard: data-access layer, pages, charts, sign-in |
-| `src/moringa_pipeline/transform/` | Cleaning rules: value normalisers, mappings, FX, one function per source |
-| `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
-| `src/moringa_pipeline/sql/load/` | Warehouse load: one upsert per dimension and fact, then the mart refresh |
-| `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
-| `conf/mappings.yaml` | Program, channel and campaign aliases used by the cleaning rules |
-| `conf/fx_rates.csv` | Exchange rates to KES |
-| `conf/dashboard_users.yaml` | Dashboard accounts, roles and SSO group mapping (no passwords) |
-| `candidate_data/` | Source extracts and reference tables provided for the assessment |
-| `tests/` | pytest suite; `tests/fixtures/small/` is a hand-made dataset with known answers |
-| `airflow/dags/` | The Airflow DAG (`moringa_pipeline.py`) |
-| `docker/` | Postgres init script; the app image (pipeline CLI + dashboard); the Airflow image |
-| `docker-compose.yml` | The whole stack: Postgres, first load, dashboard, Airflow |
-| `scripts/smoke_test.sh` | Checks a running stack: sign-in, data present, roles enforced |
-| `.github/workflows/` | CI on every push; release on a version tag |
+| [docs/user_guide.md](docs/user_guide.md) | Department heads: what each chart and metric means |
+| [docs/exec_summary.md](docs/exec_summary.md) | The Director of Admissions: findings and cautions |
+| [docs/data_model.md](docs/data_model.md) | The star schema, ER diagram and data dictionary |
+| [docs/performance.md](docs/performance.md) | 1M-row tuning: plans before and after, trade-offs |
+| [docs/governance.md](docs/governance.md) | Data protection, pseudonymisation, access, incidents, erasure |
+| [docs/cloud_design.md](docs/cloud_design.md) | Moving the stack to GCP, with costs |
+| [docs/requirements_conflict.md](docs/requirements_conflict.md) | Finance's 6% gap vs a new chart |
 
 ## Quick start
 
@@ -51,6 +37,87 @@ schema, then runs the pipeline over `candidate_data/`; both idempotent) → `das
 `pipeline-init` runs on every `up` and loads only files it has not seen. If its run fails
 (for example a critical data-quality check), the failure is recorded and alerted, and the
 dashboard still starts and shows that status.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    files["Source CSVs<br/>leads, applications,<br/>payments, campaigns,<br/>fees, intakes"]
+    subgraph Postgres warehouse
+        raw[("raw.*<br/>as received, text")]
+        staging[("staging.*<br/>cleaned")]
+        rejects[("ops.rejects<br/>with reason")]
+        dw[("dw.*<br/>star schema")]
+        mart[("mart.*<br/>pre-aggregated")]
+        analytics[("analytics.*<br/>pseudonymised")]
+        runs[("ops.pipeline_runs<br/>dq_results")]
+    end
+    files -- "extract<br/>(COPY, file hash)" --> raw
+    raw -- transform --> staging
+    raw -- "bad rows" --> rejects
+    staging -- "load: upsert,<br/>one transaction" --> dw
+    dw -- "refresh, same<br/>transaction" --> mart
+    dw --> analytics
+    dw -- checks --> runs
+    runs -- "critical failure" --> slack["Slack alert"]
+    mart --> app["Flask + Dash<br/>dashboard"]
+    runs --> app
+    airflow["Airflow DAG<br/>Mondays 06:00"] -. "runs each step" .-> raw
+```
+
+Each step is a command of one Python package (`moringa-pipeline`), so Airflow, the
+`pipeline-init` container, CI and a developer all run the same code the same way. Every
+run gets an ID that is written to every row it touches and to every log line.
+- **extract** lands each new file unchanged in `raw`, identified by a hash of its contents.
+- **transform** cleans each landed batch into `staging`; every row goes either there or to
+  `ops.rejects`, never nowhere.
+- **load** upserts the star schema in `dw` from the latest version of each staging record,
+  then refreshes the dashboard marts, all in one transaction.
+- **check** runs the data-quality checks and alerts on a critical failure.
+
+The dashboard reads only the marts and the run status, through one data-access module.
+
+## Design decisions
+
+| Decision | Chosen | Rejected, and why |
+| --- | --- | --- |
+| Warehouse | PostgreSQL 16 | BigQuery or Snowflake: unnecessary at this size, and harder to run locally. DuckDB: no concurrent dashboard reads while loading. |
+| Transformations | Python (pandas) for cleaning, plain SQL files for the load | dbt: another tool to learn and run for about ten models; the SQL files, run in order inside one transaction, give the same lineage here. |
+| Layers | `raw` (text, as received) → `staging` → `dw`, plus `ops.rejects` | Cleaning in place: loses the evidence needed to reprocess or answer "what did the file say?". |
+| Re-runs and increments | File hash in `ops.source_files`; upserts writing only rows whose values changed | Truncate and reload: simpler, but rewrites everything weekly and cannot merge an incremental file. |
+| Identity | Normalised email (lower case, "+tag" removed), else E.164 phone | Fuzzy name matching: would merge different people, and could not be explained to a data subject. |
+| Program rename | Type 2 slowly changing dimension with a lineage key | Overwriting the name (Type 1): loses the old fee, which expected revenue needs. |
+| Currency | Static rate table in `conf/fx_rates.csv` (KES 129 per USD) | Daily rates from an API: an outside dependency, and Finance would need to agree the source. |
+| Bad rows | Quarantined with a reason code; future-dated applications set aside; unknown-student payments kept as *unallocated* | Dropping them: silently changes totals. Rejecting unknown-student payments: Finance's totals would no longer match. |
+| Data-quality checks | Small framework: checks declared in `conf/dq_checks.yaml`, run as SQL in the warehouse | Great Expectations: heavy setup for about 50 checks; pandera only checks DataFrames, not warehouse integrity. |
+| Orchestration | Airflow, its tasks calling the pipeline CLI, which is installed in its own environment | Cron: no retries or run history. Importing the package into Airflow: its pinned libraries conflict with ours. |
+| Dashboard speed | Materialised views refreshed inside the load's transaction, plus a per-filter cache keyed by run | Live queries: 2.8 s+ at 1M rows. A separate cache server (Redis): not needed for a weekly refresh. |
+| Sign-in | Login form, or a trusted SSO proxy's headers; roles in a config file | Building OAuth into the app: an authenticating proxy does it better, and the app stays simple. |
+| Analyst privacy | HMAC-SHA256 tokens with a secret key, re-identification logged | A plain hash: reversible by guessing phone numbers. A token vault: another service to run. |
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/moringa_pipeline/` | The pipeline package: config, logging, runs, extract, transform, CLI |
+| `src/moringa_bi/` | The Flask + Dash dashboard: data-access layer, pages, charts, sign-in |
+| `src/moringa_pipeline/transform/` | Cleaning rules: value normalisers, mappings, FX, one function per source |
+| `src/moringa_pipeline/sql/migrations/` | Warehouse DDL as numbered migrations |
+| `src/moringa_pipeline/sql/load/` | Warehouse load: one upsert per dimension and fact, then the mart refresh |
+| `src/moringa_pipeline/sql/queries/` | The five analytical queries (q1–q5) |
+| `sql/admin/roles.sql` | Database roles for analysts, Finance and the data steward (run by an administrator) |
+| `conf/pipeline.yaml` | Source file patterns, keys and expected columns; business settings |
+| `conf/mappings.yaml` | Program, channel and campaign aliases used by the cleaning rules |
+| `conf/fx_rates.csv` | Exchange rates to KES |
+| `conf/dashboard_users.yaml` | Dashboard accounts, roles and SSO group mapping (no passwords) |
+| `candidate_data/` | Source extracts and reference tables provided for the assessment |
+| `tests/` | pytest suite; `tests/fixtures/small/` is a hand-made dataset with known answers |
+| `airflow/dags/` | The Airflow DAG (`moringa_pipeline.py`) |
+| `docker/` | Postgres init script; the app image (pipeline CLI + dashboard); the Airflow image |
+| `docker-compose.yml` | The whole stack: Postgres, first load, dashboard, Airflow |
+| `scripts/smoke_test.sh` | Checks a running stack: sign-in, data present, roles enforced |
+| `.github/workflows/` | CI on every push; release on a version tag |
+| `docs/` | User guide, data model, performance, governance, cloud design, executive summary |
 
 ## Development setup
 
@@ -391,6 +458,11 @@ The warehouse schema is a set of numbered SQL migrations in
 with checksums, in `ops.schema_migrations`. To change the schema, add a new file rather than
 editing an applied one. The design is described in [docs/data_model.md](docs/data_model.md).
 
+Analysts read the `analytics` schema, whose `analytics.person` replaces names, emails and
+phone numbers with keyed tokens (V010). Database roles that keep personal and finance data
+apart are created by an administrator with `psql -f sql/admin/roles.sql`, after
+migrating; see [docs/governance.md](docs/governance.md).
+
 Configuration lives outside the code: connection details and paths come from environment
 variables (or `.env`), and what the pipeline processes comes from `conf/pipeline.yaml`.
 `uv run moringa-pipeline show-config` prints the resolved settings with the password masked.
@@ -419,23 +491,40 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request, in two para
 (semantic versioning: a minor version adds things, a major version changes a definition a
 report depends on). Every release is one commit, one pair of images, one set of migrations.
 
-**Releasing.**
-1. Merge to `main` with CI green. Bump `version` in `pyproject.toml` in the same pull request.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. `.github/workflows/release.yml` runs the full CI again on the tag, then publishes
-   `ghcr.io/kabachia/data-ingestion-pipeline/app:0.2.0` and `.../airflow:0.2.0` and creates
+**Environments.** Development, staging and production run the same images and the same
+`docker-compose.yml`. They differ only in their `.env` (database, passwords, webhook,
+`ALERT_ENVIRONMENT`), so what was tested is exactly what runs.
+
+| Environment | Data | Who uses it |
+| --- | --- | --- |
+| Development | `candidate_data/` or the small test fixture, on a laptop | Engineers, on feature branches |
+| Staging | A copy of production restored each week with contact details replaced, plus that week's real files | Engineers and the data owner, to sign off |
+| Production | The real warehouse | Everyone |
+
+**Promoting a change.**
+1. **Development.** Work on a branch; CI (lint, tests, image builds, DAG import, stack smoke
+   test) must pass on the pull request. Bump `version` in `pyproject.toml` in the same PR.
+2. **Release.** Merge to `main`, then tag: `git tag v0.2.0 && git push origin v0.2.0`.
+   `.github/workflows/release.yml` reruns CI on the tag, publishes
+   `ghcr.io/kabachia/data-ingestion-pipeline/app:0.2.0` and `.../airflow:0.2.0`, and creates
    a GitHub release with generated notes. It refuses a tag that does not match the version.
-4. Deploy by pinning the images, then check:
+   Images are built once here and never rebuilt for later environments.
+3. **Staging.** Deploy those tags (below), run the pipeline on this week's files, and
+   check: `scripts/smoke_test.sh` passes, no new failed data checks, and the q1–q3 totals
+   match production's except where the change is meant to alter them. A change to a
+   metric definition is signed off by the business owner of that metric.
+4. **Production.** Deploy the same tags midweek, away from the Monday 06:00 run:
    ```bash
    pg_dump -Fc warehouse > warehouse_before_0.2.0.dump      # a restore point
    APP_IMAGE_NAME=ghcr.io/kabachia/data-ingestion-pipeline/app:0.2.0 \
    AIRFLOW_IMAGE_NAME=ghcr.io/kabachia/data-ingestion-pipeline/airflow:0.2.0 \
-     docker compose pull && docker compose up -d --no-build
+     docker compose pull && docker compose up -d --no-build --wait
    scripts/smoke_test.sh
    ```
-   (Set the two image names in `.env` on the server so later restarts keep them.)
-   `pipeline-init` applies the new migrations before the dashboard starts. Images are
-   never tagged `latest`, so a host always runs a version someone chose.
+   (Set the two image names in the server's `.env` so later restarts keep them.)
+   `pipeline-init` applies the new migrations before the dashboard starts. If the release
+   adds tables or views, a database administrator then reruns `sql/admin/roles.sql`.
+   Images are never tagged `latest`, so a host always runs a version someone chose.
 
 **Rules that make rollback safe.**
 - **Migrations are forward-only and backward compatible** (expand, then contract): a
@@ -459,3 +548,49 @@ report depends on). Every release is one commit, one pair of images, one set of 
 3. Only if a migration itself damaged data: restore the `pg_dump` taken before the
    release, then rerun the pipeline to pick up files that arrived since.
 4. Record what happened, and fix forward in a new release.
+
+## Known limitations and what I would build next
+
+In priority order:
+
+1. **Checks run after the load commits**, so data that fails a critical check is already on
+   the dashboard (the page says so, and an alert goes out). Next: run critical checks
+   inside the load transaction and roll back on failure.
+2. **The dashboard connects to the database as the pipeline's owner role.** The app
+   enforces roles itself, and `sql/admin/roles.sql` creates database roles, but the app does
+   not use them yet. Next: a `dashboard_app` role that switches role per request.
+3. **Erasure and retention are designed, not built** (docs/governance.md §1, §5): a
+   suppression list checked by transform, and a monthly retention job.
+4. **The load takes about 7.5 minutes at 1M leads**, most of it the `fct_application`
+   upsert, and q5 (duplicate leads) takes 15 s. Fine for a weekly run; next: staging indexes
+   and loading only batches that changed.
+5. **One fixed USD rate.** Next: a dated rate table agreed with Finance.
+6. **The cache lives in each dashboard process.** Fine with two workers; use Redis if it
+   scales out.
+7. **Dash's DataTable is deprecated** (a warning in tests). Move the table views to
+   dash-ag-grid.
+8. **Alerts go to Slack only**, without de-duplication across runs. Add email and paging for
+   repeated failures.
+9. **The pseudonymisation key is in a database table** in this local build; in production it
+   belongs in a secret manager.
+
+## How AI tools were used
+
+I built this with an AI coding assistant (Claude Code), working through the brief step by
+step. I set the order of the work and made the main choices (no dbt, uv, the full Airflow
+stack, quarantining future-dated applications, keeping unknown-student payments as
+unallocated). The assistant wrote most of the code and drafts of the documents, and each
+step was reviewed before it was committed.
+
+How the output was checked, rather than trusted:
+- **Known answers.** `tests/fixtures/small/` is a hand-made dataset whose correct results
+  were worked out by hand; the integration tests assert them.
+- **Two implementations agreeing.** The dashboard's figures are tested against the SQL
+  queries (q1–q4). That caught a real bug: a rolling average over "the last 3 rows" instead
+  of 3 calendar months.
+- **Measuring instead of estimating.** Performance figures are measured at 1M rows. An early
+  estimate for the slow query (3–5 hours) was replaced by the measurement (6 hours).
+- **Running it.** The stack was started from an empty database with the documented
+  command, and CI does the same on every push.
+- **Tests that failed for the right reason.** A governance test showed that a rolled-back
+  re-identification left no log entry; the design now relies on the server log for that.
