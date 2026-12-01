@@ -257,7 +257,7 @@ Each query has an integration test with answers worked out by hand from the smal
 ## Performance
 
 At 1M lead rows (generated with `uv run moringa-pipeline scale-data`), the full pipeline runs
-in about 12 minutes. The slowest query, the funnel, went from an estimated 3–5 hours to 2.8 s through a
+in about 12 minutes. The slowest query, the funnel, went from 6 hours (measured) to 2.8 s through a
 partial index and a query rewrite, and to 10 ms when read from the `mart.funnel` materialised
 view the dashboard uses. Five marts, refreshed inside every load's transaction, keep each
 dashboard view fast. Plans, timings and trade-offs are in

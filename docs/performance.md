@@ -72,10 +72,11 @@ sequential scan of every payment:
 ```
 
 That is 299,000 scans × 435,300 rows, about 130 billion row visits. The planner's cost is
-1.7 billion, against about 37,000 for reading every lead. **Estimated at 3–5 hours:** one
-run of the subquery takes 35–160 ms (timed separately), depending on where in the table the
-payment is found, times 299,000 applications. A full `EXPLAIN ANALYZE` of this plan was
-still running when this was written, after more than half an hour. On the
+1.7 billion, against about 37,000 for reading every lead. **Measured: 6 h 8 min**
+(22,078 s; [`EXPLAIN ANALYZE`](perf/q1_before.txt), run on a copy of the 1M-row database
+taken before the index). The plan shows the subquery executed `loops=299000` times, each
+removing about 325,000 payment rows, with 2.4 billion buffer reads in total. A first
+estimate of 3–5 hours, from timing single subquery runs at 35–160 ms, was too low. On the
 real data (6,000 applications) the same plan took about 1 s, which is how the problem hid
 until the data grew: the cost grows with applications × payments, not with either one.
 
@@ -127,7 +128,7 @@ and a test checks that it returns exactly what q1 returns.
 
 | q1 at 1M rows | Time |
 | --- | --- |
-| Before | ~3–5 hours (estimated) |
+| Before | 22,078 s (6 h 8 min) |
 | + partial index | 6.7 s |
 | + query rewrite (shipped q1) | 2.3–2.8 s |
 | From `mart.funnel` (dashboard) | 0.01 s |
