@@ -140,9 +140,12 @@ and a test checks that it returns exactly what q1 returns.
   which are never looked up. The write cost is one index entry per payment, a few seconds
   on a weekly load. It also halves the `enrolled_without_payment` check (337 ms to 176 ms).
 - **Materialised views** (`mart.funnel`, `mart.lead_cohorts`, `mart.spend_monthly`,
-  `mart.revenue`, `mart.collections_daily`). These are what keep each dashboard view under
-  2 s at 1M rows.
-  - Storage is under 3 MB for all five.
+  `mart.revenue`, `mart.collections_daily`, and `mart.journey` for time to convert). These
+  are what keep each dashboard view under 2 s at 1M rows: measured with an empty cache, the
+  funnel page takes 1.0 s, marketing 0.4 s and revenue 0.1 s; cached, 0.1–0.2 s.
+  - Storage is under 3 MB for the first five. `mart.journey` keeps one row per applicant
+    (299,000 rows, 26 MB with its index), because medians and percentiles cannot be pre-summed and
+    still be filtered by intake and program.
   - Refresh strategy: they are refreshed at the end of every load, inside the load's
     transaction (about 10 s at 1M rows). The dashboard never sees marts that disagree with
     the facts, and `CONCURRENTLY` lets it keep reading the previous version during a refresh.

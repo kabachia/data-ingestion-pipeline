@@ -259,7 +259,7 @@ Each query has an integration test with answers worked out by hand from the smal
 At 1M lead rows (generated with `uv run moringa-pipeline scale-data`), the full pipeline runs
 in about 12 minutes. The slowest query, the funnel, went from 6 hours (measured) to 2.8 s through a
 partial index and a query rewrite, and to 10 ms when read from the `mart.funnel` materialised
-view the dashboard uses. Five marts, refreshed inside every load's transaction, keep each
+view the dashboard uses. Six marts, refreshed inside every load's transaction, keep each
 dashboard view fast. Plans, timings and trade-offs are in
 [docs/performance.md](docs/performance.md).
 
@@ -353,7 +353,8 @@ from `.env`; `conf/dashboard_users.yaml` is mounted, so account changes need onl
 | `admin` / `admin-demo` | admin | all |
 
 - **Views.**
-  - *Admissions funnel:* stage counts and conversion, by program, channel, intake and program.
+  - *Admissions funnel:* stage counts and conversion, by program, channel, intake and program,
+    and time to convert (median and 90th-percentile days, lead → application → first payment).
   - *Marketing efficiency:* cost per lead and per enrolled student by channel and month,
     monthly or 3-month rolling.
   - *Revenue:* expected, collected and outstanding fees by intake, and net collections by
@@ -365,8 +366,8 @@ from `.env`; `conf/dashboard_users.yaml` is mounted, so account changes need onl
   pipeline run), the latest run's result, and any failed data checks.
 - **Data-access layer.** All SQL is in `src/moringa_bi/data.py`; callbacks only call it. It
   reads the pre-aggregated marts and caches results per filter combination. The cache key
-  includes the latest successful run, so a new load shows at once. Every view renders in
-  under 0.7 s at 1M rows without the cache, and about 0.2 s with it.
+  includes the latest successful run, so a new load shows at once. At 1M rows, every view
+  renders in at most 1.0 s without the cache, and about 0.2 s with it.
 - **Usable by non-specialists.** Stat tiles lead each view. Each chart has a "Show the
   numbers as a table" view. Empty selections explain how to widen them. Data reloads keep
   the previous charts on screen, dimmed. Light and dark themes follow the computer's

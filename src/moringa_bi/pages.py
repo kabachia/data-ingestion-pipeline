@@ -1,6 +1,6 @@
 """The three dashboard views. Each takes the filters and the theme and returns components.
 
-Metric definitions match docs/user_guide.md and the analytical queries (q1-q3).
+Metric definitions match docs/user_guide.md and the analytical queries (q1-q4).
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from dash import dcc, html
 from moringa_bi import figures as fig
 from moringa_bi import layout as ui
 from moringa_bi import service
-from moringa_bi.data import Filters
+from moringa_bi.data import JOURNEY_LEGS, Filters
 
 
 def _rate(numerator, denominator) -> float | None:
@@ -93,6 +93,7 @@ def funnel_page(filters: Filters, mode: str | None) -> list:
                     fig.pct(_rate(totals["paid"], totals["leads"])),
                     "share of leads who paid",
                 ),
+                journey_tile(filters),
             ]
         ),  # fmt: skip
         ui.card(
@@ -123,6 +124,7 @@ def funnel_page(filters: Filters, mode: str | None) -> list:
             table=by_channel,
             columns={"channel": "Channel", **count_columns, **rate_columns},
         ),
+        journey_card(filters, mode),
         ui.card(
             "Funnel by intake and program",
             ui.data_table(
@@ -135,6 +137,47 @@ def funnel_page(filters: Filters, mode: str | None) -> list:
             wide=True,
         ),  # fmt: skip
     ]
+
+
+def journey_tile(filters: Filters):
+    df = service.journey(filters)
+    overall = df[df["program"] == "(all programs)"]
+    if overall.empty or not overall["lead_to_payment_people"].iloc[0]:
+        return ui.tile("Lead to first payment", "–", "no one has paid yet")
+    row = overall.iloc[0]
+    return ui.tile(
+        "Lead to first payment",
+        f"{row['lead_to_payment_median_days']:.0f} days",
+        f"median; 90% within {row['lead_to_payment_p90_days']:.0f} days",
+    )
+
+
+def journey_card(filters: Filters, mode: str | None):
+    df = service.journey(filters)
+    programs = df[df["program"] != "(all programs)"]
+    has_times = programs[["lead_to_application_people", "application_to_payment_people"]].sum()
+    body = (
+        ui.graph(fig.journey_bars(programs, mode))
+        if len(programs) and has_times.sum()
+        else ui.empty("No applicants with these dates in this selection.")
+    )
+    columns = {"program": "Program", "applicants": "Applicants"}
+    for leg, name in JOURNEY_LEGS.items():
+        columns |= {
+            f"{leg}_median_days": f"{name}: median days",
+            f"{leg}_p90_days": f"{name}: 90th percentile days",
+            f"{leg}_people": f"{name}: people",
+        }
+    return ui.card(
+        "Time to convert, by program",
+        body,
+        subtitle="Median days from a person's first lead to their application, and from the "
+        "application to their first payment. Hover for the 90th percentile. People who "
+        "applied without a lead, or have not paid, are left out of the leg they lack.",
+        table=df,
+        columns=columns,
+        wide=True,
+    )
 
 
 # --- marketing efficiency ----------------------------------------------------------------

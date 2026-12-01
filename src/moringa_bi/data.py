@@ -283,3 +283,49 @@ def unallocated(engine: Engine, filters: Filters) -> float:
         params,
     )
     return float(df.at[0, "kes"])
+
+
+JOURNEY_LEGS = {
+    "lead_to_application": "Lead to application",
+    "application_to_payment": "Application to first payment",
+    "lead_to_payment": "Lead to first payment",
+}
+
+
+def journey_times(engine: Engine, filters: Filters) -> pd.DataFrame:
+    """Median and 90th-percentile days per program, for each leg of the journey (as q4).
+
+    One row per program plus an "(all programs)" row. ``*_people`` is how many people each
+    figure is based on: people with no lead, or who have not paid, are left out of the legs
+    that need those dates. Filters: intake and program of the first application, and the
+    date range on its application date.
+    """
+    where, params = _where(filters, "j.applied_date")
+    legs = []
+    for leg in JOURNEY_LEGS:
+        column = f"days_{leg}"
+        legs.append(
+            f"count({column}) as {leg}_people, "
+            f"round(percentile_cont(0.5) within group (order by {column})::numeric, 1) "
+            f"as {leg}_median_days, "
+            f"round(percentile_cont(0.9) within group (order by {column})::numeric, 1) "
+            f"as {leg}_p90_days"
+        )
+    df = _frame(
+        engine,
+        f"""
+        select coalesce(r_program.program_name, '(all programs)') as program,
+               count(*) as applicants,
+               {", ".join(legs)}
+        from mart.journey j
+        left join dw.dim_intake i using (intake_key)
+        left join {PROGRAM_NAMES} r_program using (program_lineage)
+        where {where}
+        group by grouping sets ((r_program.program_name), ())
+        order by grouping(r_program.program_name), r_program.program_name
+        """,
+        params,
+    )
+    numeric = [c for c in df.columns if c.endswith("_days")]
+    df[numeric] = df[numeric].astype(float)
+    return df

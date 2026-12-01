@@ -183,6 +183,40 @@ def ranked_bars(
     return fig
 
 
+def journey_bars(df: pd.DataFrame, mode: str | None) -> go.Figure:
+    """Per program: median days for the two legs of the journey, side by side. Medians of the
+    legs do not add up to the median of the whole journey, so they are not stacked."""
+    t = theme(mode)
+    fig = go.Figure()
+    for leg, name, color in (
+        ("lead_to_application", "Lead to application", t["series"][0]),
+        ("application_to_payment", "Application to first payment", t["series"][1]),
+    ):
+        median = df[f"{leg}_median_days"]
+        fig.add_trace(
+            go.Bar(
+                y=df["program"], x=median, name=name, orientation="h",
+                marker={"color": color, "line": {"width": 2, "color": t["surface"]}},
+                text=[_days(v) for v in median], textposition="outside", cliponaxis=False,
+                textfont={"color": t["text"]},
+                customdata=list(zip(df[f"{leg}_p90_days"], df[f"{leg}_people"], strict=True)),
+                hovertemplate=f"<b>%{{y}}</b><br>{name}<br>Median: %{{x:.0f}} days"
+                              "<br>90% within: %{customdata[0]:.0f} days"
+                              "<br>Based on %{customdata[1]:,} people<extra></extra>",
+            )
+        )  # fmt: skip
+    _base(fig, mode, height=len(df) * 2 * BAR_PITCH + 90, x_title="Median days")
+    fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.08)
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    top = df[["lead_to_application_median_days", "application_to_payment_median_days"]].max()
+    fig.update_xaxes(range=[0, (top.max() if len(df) and top.max() == top.max() else 1) * 1.25])
+    return fig
+
+
+def _days(value) -> str:
+    return "–" if value is None or value != value else f"{value:.0f} d"
+
+
 # --- marketing ---------------------------------------------------------------------------
 
 

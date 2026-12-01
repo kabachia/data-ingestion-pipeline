@@ -3,9 +3,11 @@ that agree with the analytical queries."""
 
 import json
 import shutil
+from datetime import date
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
 from tests.dashboard_client import graphs, login, page_children, render, texts, values
 from tests.integration.test_pipeline import FIXTURE, run_pipeline
 
@@ -221,3 +223,39 @@ def test_cost_chart_toggles_between_metrics_and_periods(app):
     per_enrolled, figure = cost_chart("enrolled", "rolling")
     assert figure["layout"]["yaxis"]["title"]["text"] == "Cost per enrolled student, KES"
     assert per_enrolled["Facebook"][1] == 38700
+
+
+def test_time_to_convert_matches_q4(app, engine):
+    q4 = run_query(engine, "q4").set_index("program")
+    dashboard = data.journey_times(engine, Filters()).set_index("program")
+
+    assert set(q4.index) == set(dashboard.index) - {"(all programs)"}
+    for program, expected in q4.iterrows():
+        for column, value in expected.items():
+            ours = dashboard.loc[program, column]
+            if value is None:
+                assert ours != ours or ours is None, (program, column)
+            else:
+                assert float(ours) == float(value), (program, column)
+
+    page = visible(render(client_for(app, "admissions"), "/dashboard/"))
+    assert "Time to convert, by program" in page
+    assert "Lead to first payment" in page
+
+
+def test_time_to_convert_follows_the_filters(engine):
+    may = data.journey_times(engine, Filters(intakes=("2026-05",)))
+    with engine.connect() as conn:
+        applicants = conn.execute(text(
+            "select count(distinct a.person_key) from dw.fct_application a "
+            "join dw.dim_intake i using (intake_key) where i.intake_code = '2026-05'"
+        )).scalar_one()  # fmt: skip
+
+    overall = may[may["program"] == "(all programs)"].iloc[0]
+    assert (
+        0
+        < overall["applicants"]
+        == applicants
+        < data.journey_times(engine, Filters()).iloc[-1]["applicants"]
+    )
+    assert data.journey_times(engine, Filters(start=date(2030, 1, 1))).iloc[0]["applicants"] == 0

@@ -67,3 +67,12 @@ def _revenue(version: str, filters: Filters):
 
 def revenue(filters: Filters):
     return _revenue(version(), filters)
+
+
+@cache.memoize()
+def _journey(version: str, filters: Filters):
+    return data.journey_times(_engine(), filters)
+
+
+def journey(filters: Filters):
+    return _journey(version(), filters)
