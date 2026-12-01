@@ -17,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 from moringa_pipeline.migrations import migrate
 from moringa_pipeline.settings import Settings
 
-PIPELINE_SCHEMAS = ["mart", "dw", "ref", "staging", "raw", "ops"]
+PIPELINE_SCHEMAS = ["analytics", "private", "mart", "dw", "ref", "staging", "raw", "ops"]
 
 
 @pytest.fixture(scope="session")

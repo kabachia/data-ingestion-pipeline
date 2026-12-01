@@ -19,7 +19,9 @@ and is applied with `uv run moringa-pipeline migrate`.
 | `ops.rejects` | Rows that failed a cleaning rule, with a reason code and the original record | Transform step |
 | `ref` | Small reference data kept in the repo (FX rates) | Load step |
 | `dw` | Conformed dimensions and fact tables (this document) | Load step |
-| `mart` | Materialised views pre-aggregated for the dashboard (`funnel`, `lead_cohorts`, `spend_monthly`, `revenue`, `collections_daily`); see [performance.md](performance.md) | Refreshed at the end of every load |
+| `mart` | Materialised views pre-aggregated for the dashboard (`funnel`, `lead_cohorts`, `spend_monthly`, `revenue`, `collections_daily`, and `journey`, one row per applicant for time to convert); see [performance.md](performance.md) | Refreshed at the end of every load |
+| `analytics` | Views for analysts with no personal data: `analytics.person` gives keyed tokens instead of email, phone and name; see [governance.md](governance.md) | Views; always current |
+| `private` | The pseudonymisation key and the logged re-identification function. Readable by the owner only | Created once by migration V010 |
 | `ops` | Pipeline runs, per-step row counts, data-quality results, applied migrations | Every step |
 
 Source data is never changed in place. Each layer is rebuilt from the one before it, so any
